@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .servicos import Atendimentos, Escola, Servidores, Sinisa, baixar_consultas, limpar_consultas
+
 MUNICIPIO_TCE = "taquarituba"
 CNPJ_PREFEITURA = "46634218000107"
 USER_AGENT = "acervo-transparencia/1.0 (coleta de dados abertos)"
@@ -330,4 +332,215 @@ class PNCPLicitacoes(_PNCP):
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
 
 
-FONTES = {f.id: f for f in (TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes())}
+class IBGECidade:
+    ibge = "3553807"
+    id = "ibge_cidade"
+    nome = "População e economia de Taquarituba"
+    descricao = "Censo, estimativas de habitantes e PIB nominal. A data representa o ano de referência."
+    publicador = "IBGE · SIDRA"
+    periodicidade = "Anual para estimativas e PIB, censitária para o Censo"
+    series = {
+        "estimativa": (6579, 9324, "Pessoas", "População estimada"),
+        "censo": (4709, 93, "Pessoas", "População no Censo"),
+        "pib": (5938, 37, "Mil Reais", "PIB a preços correntes"),
+    }
+
+    def escopos_padrao(self, hoje, desde=None):
+        # Cada consulta traz o histórico inteiro, inclusive revisões.
+        return list(self.series)
+
+    def url(self, escopo):
+        tabela, variavel, *_ = self.series[escopo]
+        return (f"https://servicodados.ibge.gov.br/api/v3/agregados/{tabela}/periodos/all/"
+                f"variaveis/{variavel}?localidades=N6[{self.ibge}]")
+
+    def baixar(self, escopo):
+        return baixar_url(self.url(escopo))
+
+    def limpar(self, escopo, bruto):
+        _, variavel, unidade, nome = self.series[escopo]
+        campo, = json.loads(bruto)
+        resultado, = campo["resultados"]
+        local, = resultado["series"]
+        if (campo["id"] != str(variavel) or campo["unidade"] != unidade
+                or local["localidade"]["id"] != self.ibge or not local["serie"]):
+            raise ValueError("Série do IBGE inesperada ou vazia")
+        itens = []
+        for ano, numero in sorted(local["serie"].items()):
+            if not re.fullmatch(r"[0-9]{4}", ano) or not numero.isdecimal() or int(numero) <= 0:
+                raise ValueError(f"Observação inválida em {escopo} ({ano})")
+            pib = escopo == "pib"
+            medida = int(numero) * (1000 if pib else 1)
+            texto = f"{medida:,}".replace(",", ".")
+            itens.append((f"{escopo}-{ano}", {
+                "data": f"{ano}-01-01", "ano": int(ano), "indicador": escopo,
+                "medida": medida, "unidade": "BRL" if pib else "pessoas",
+                "valor": None, "orgao": "IBGE", "pessoa": None,
+                "titulo": f"{nome} · {ano} · " + ("R$ " + texto if pib else texto + " habitantes"),
+                "link": self.url(escopo),
+            }))
+        return itens
+
+
+class ContasAnuais:
+    ibge = "3553807"
+    id = "tesouro_dca"
+    nome = "Contas anuais por área, pessoal e repasses"
+    descricao = "Declaração das Contas Anuais, anexos I-C, I-D e I-E. Totais e subtotais se sobrepõem."
+    publicador = "Tesouro Nacional · Siconfi"
+    periodicidade = "Anual, após encerramento do exercício"
+    receitas = {
+        "TotalReceitas": "receita_bruta", "RO1.7.1.0.00.0.0": "uniao_corrente",
+        "RO2.4.1.0.00.0.0": "uniao_capital", "RO1.7.1.1.51.0.0": "fpm",
+        "RO1.7.1.3.00.0.0": "sus", "RO1.7.1.4.00.0.0": "fnde",
+    }
+    despesas = {
+        "TotalDespesas": "pago", "DO3.1.00.00.00.00": "pessoal",
+        "DO3.1.90.11.00.00": "vencimentos", "DO3.1.90.16.00.00": "variaveis",
+    }
+    funcoes = {"10": "saude", "12": "educacao", "17": "saneamento"}
+
+    def escopos_padrao(self, hoje, desde=None):
+        return [str(a) for a in range(max(2022, desde or 2022), hoje.year)]
+
+    def url(self, escopo):
+        return ("https://apidatalake.tesouro.gov.br/ords/siconfi/tt/dca"
+                f"?an_exercicio={int(escopo)}&id_ente={self.ibge}")
+
+    def baixar(self, escopo):
+        return baixar_url(self.url(escopo))
+
+    def limpar(self, escopo, bruto):
+        resposta = json.loads(bruto)
+        if resposta["hasMore"] or resposta["count"] != len(resposta["items"]):
+            raise ValueError("Resposta DCA incompleta, revisar paginação")
+        itens = {}
+        for r in resposta["items"]:
+            if str(r["exercicio"]) != escopo or str(r["cod_ibge"]) != self.ibge:
+                raise ValueError("Exercício ou município incorreto")
+            anexo, coluna, codigo = r["anexo"], r["coluna"], r["cod_conta"]
+            conta = limpar_texto(r["conta"])
+            chave = None
+            if anexo == "DCA-Anexo I-C":
+                if coluna == "Receitas Brutas Realizadas":
+                    chave = self.receitas.get(codigo)
+                elif coluna == "Deduções - FUNDEB" and codigo == "RO1.7.1.0.00.0.0":
+                    chave = "deducao_fundeb"
+            elif coluna == "Despesas Pagas":
+                if anexo == "DCA-Anexo I-D":
+                    chave = self.despesas.get(codigo)
+                elif anexo == "DCA-Anexo I-E":
+                    funcao = conta.split(" ")[0]
+                    chave = self.funcoes.get(funcao)
+                    if re.fullmatch(r"(10|12|17)\.[0-9]{3}", funcao):
+                        chave = self.funcoes[funcao[:2]] + "_" + funcao[-3:]
+            if not chave:
+                continue
+            if chave in itens or not isinstance(r["valor"], (int, float)):
+                raise ValueError(f"Conta duplicada ou inválida: {chave}")
+            itens[chave] = {
+                "data": escopo + "-12-31", "ano": int(escopo), "indicador": chave,
+                "medida": r["valor"], "unidade": "BRL", "valor": None,
+                "orgao": r["instituicao"], "pessoa": None, "anexo": anexo,
+                "coluna": coluna, "codigo": codigo, "conta": conta,
+                "titulo": f"{escopo} · {coluna} · {conta}", "link": self.url(escopo),
+            }
+        if not {"pago", "receita_bruta", "educacao", "saude", "pessoal", "uniao_corrente"} <= itens.keys():
+            raise ValueError("DCA ausente ou incompleta")
+        return [(escopo + "-" + k, v) for k, v in sorted(itens.items())]
+
+
+class Esgoto:
+    id = "ibge_esgoto"
+    nome = "Esgotamento sanitário dos moradores"
+    descricao = "Moradores em domicílios particulares permanentes ocupados, por tipo de esgotamento."
+    publicador = "IBGE · Censo Demográfico"
+    periodicidade = "Censitária"
+
+    def escopos_padrao(self, hoje, desde=None):
+        return ["censo"]
+
+    def url(self, escopo):
+        return ("https://servicodados.ibge.gov.br/api/v3/agregados/9397/periodos/all/"
+                "variaveis/382?localidades=N6[3553807]&classificacao=11558[all]")
+
+    def baixar(self, escopo):
+        return baixar_url(self.url(escopo))
+
+    def limpar(self, escopo, bruto):
+        campo, = json.loads(bruto)
+        if campo["id"] != "382" or campo["unidade"] != "Pessoas":
+            raise ValueError("Variável de saneamento inválida")
+        itens = {}
+        for r in campo["resultados"]:
+            classe, = [c for c in r["classificacoes"] if c["id"] == "11558"]
+            (codigo, nome), = classe["categoria"].items()
+            local, = r["series"]
+            if classe["id"] != "11558" or local["localidade"]["id"] != "3553807":
+                raise ValueError("Classificação ou localidade inválida")
+            for ano, n in local["serie"].items():
+                chave = ano + "-" + codigo
+                if chave in itens or not n.isdecimal() or not re.fullmatch("[0-9]{4}", ano):
+                    raise ValueError("Série censitária inválida")
+                itens[chave] = {
+                    "data": ano + "-01-01", "ano": int(ano), "indicador": codigo,
+                    "medida": int(n), "unidade": "pessoas", "valor": None,
+                    "orgao": "IBGE", "pessoa": None, "conta": nome,
+                    "titulo": f"{ano} · {nome} · {n} moradores", "link": self.url(escopo),
+                }
+        if not itens or any(ano + "-" + k not in itens for ano in {x[:4] for x in itens}
+                            for k in ("46292", "46290")):
+            raise ValueError("Censo incompleto")
+        return sorted(itens.items())
+
+
+VIZINHOS = {"3521804": "Itaí", "3522802": "Itaporanga", "3538808": "Piraju"}
+
+
+class Regiao:
+    id = "regiao"
+    nome = "Municípios vizinhos · indicadores comparáveis"
+    descricao = "Dados separados por município, sem inclusão nos totais de Taquarituba."
+    publicador = "IBGE, Inep, Tesouro Nacional, SINISA e DATASUS"
+    periodicidade = "Conforme cada série"
+    tipos = {"dca": ContasAnuais, "pop": IBGECidade, "escola": Escola,
+             "sinisa": Sinisa}
+
+    def escopos_padrao(self, hoje, desde=None):
+        escopos = []
+        for tipo, classe in self.tipos.items():
+            periodos = (["estimativa", "censo"] if tipo == "pop" else
+                        classe().escopos_padrao(hoje, desde))
+            escopos.extend(f"{cod}-{tipo}-{p}" for cod in VIZINHOS for p in periodos)
+        return escopos + ["consultas"]
+
+    def origem(self, escopo):
+        cod, tipo, p = escopo.split("-")
+        fonte = self.tipos[tipo]()
+        fonte.ibge = cod
+        fonte.municipio = VIZINHOS[cod]
+        return fonte, p
+
+    def baixar(self, escopo):
+        if escopo == "consultas":
+            return baixar_consultas(VIZINHOS)
+        fonte, periodo = self.origem(escopo)
+        return fonte.baixar(periodo)
+
+    def limpar(self, escopo, bruto):
+        if escopo == "consultas":
+            return limpar_consultas(VIZINHOS, bruto)
+        fonte, periodo = self.origem(escopo)
+        itens = []
+        for chave, d in fonte.limpar(periodo, bruto):
+            ano = int(d["data"][:4])
+            if ano < 2022:
+                continue
+            d.update(ano=ano, municipio_ibge=fonte.ibge, municipio=fonte.municipio,
+                     origem=fonte.id, titulo=fonte.municipio+" · "+d["titulo"])
+            itens.append((f"{escopo}-{chave}", d))
+        return itens
+
+
+FONTES = {f.id: f for f in (TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes(), IBGECidade(),
+                              ContasAnuais(), Esgoto(), Atendimentos(), Escola(), Servidores(), Sinisa(), Regiao())}

@@ -4,6 +4,8 @@ Rotina 100% por script (sem agentes) que baixa dados de transparência, limpa, g
 auditável e serve um site simples (estilo acervo) e uma API JSON para agentes de IA.
 Só usa a biblioteca padrão do Python 3, sem `pip install`.
 
+O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos de pesquisa, fontes e pendências por cidade. Atualize a cobertura após a coleta com `python -m acervo.inventario`.
+
 ## Fontes
 
 | id | O quê | Origem | Quando coleta |
@@ -12,6 +14,94 @@ Só usa a biblioteca padrão do Python 3, sem `pip install`.
 | `tce_receitas` | Receitas arrecadadas por mês | API do TCE-SP | todo dia 05:40 |
 | `pncp_contratos` | Contratos da Prefeitura | API do PNCP | a cada 3 horas |
 | `pncp_licitacoes` | Licitações e compras diretas | API do PNCP | a cada 3 horas |
+| `ibge_cidade` | Censo, estimativas populacionais e PIB nominal | IBGE SIDRA | segunda às 04:10 |
+| `tesouro_dca` | Contas anuais desde 2022 | Tesouro Nacional · Siconfi | segunda às 04:10 |
+| `ibge_esgoto` | Moradores por tipo de esgotamento | IBGE SIDRA | segunda às 04:10 |
+| `prefeitura_cargos` | Servidores e vínculos ativos por cargo | Prefeitura, entidade 001 | segunda às 04:10 |
+| `sus_atendimentos` | Consultas e urgências por processamento | SIA/SUS | segunda às 04:10 |
+| `inep_escola` | Matrículas e Ideb municipais | Inep via IBGE | segunda às 04:10 |
+| `sinisa_esgoto` | Rede, tratamento e despesas da prestadora | Ministério das Cidades | dia 8 às 02:20 |
+| `regiao` | Séries dos três vizinhos | Mesmas bases nacionais | quarta às 01:00 |
+
+## Serviços e comparação regional
+
+- [Serviços e gastos](http://127.0.0.1:8430/servicos) e `/api/servicos?ano=2025` trazem a série anual
+  e as folhas, meses de saúde e etapas escolares do ano escolhido. Sem ano usam a última DCA.
+- [Comparar cidades](http://127.0.0.1:8430/regiao) e `/api/regiao?ano=2025` mantêm os quatro
+  municípios no mesmo ano. Os códigos IBGE são 3553807 (Taquarituba), 3521804 (Itaí),
+  3522802 (Itaporanga) e 3538808 (Piraju). Os dados dos vizinhos ficam na fonte
+  `regiao`, com `municipio_ibge` e `origem`. Para cada município, `registros` indica os
+  IDs do acervo e `valores_origem` permite conferir os cálculos. Valores ausentes viram null.
+- O [portal de pessoal](https://taquaritubasp3.dcfiorilli.com.br:879/transparencia/versaoJson/DadosAbertos/)
+  fornece a listagem mensal. O coletor exclui desligamentos até o fim do mês, distingue ID
+  de registro funcional e descarta dados individuais **antes de arquivar**. Não some cargos
+  para estimar pessoas distintas. Dois meses encerrados e dezembros desde 2023 na carga
+  histórica. Folhas anteriores permanecem no banco. Não há média salarial com a DCA.
+- No [TabNet](https://tabnet.datasus.gov.br/cgi/deftohtm.exe?sia/cnv/qasp.def) são quantidades
+  aprovadas por local de atendimento. Códigos 0301010064, 0301010072, 0301060061 e 0301060096.
+  No comparativo regional só entra 0301010064. Exige lançamentos em todos os meses de
+  referência de Taquarituba, sem substituir lacunas por zero. Os seis meses mais recentes
+  podem mudar. Pagamentos em atenção básica divididos pelas consultas médicas primárias
+  medem escala, sem atribuir custo a uma consulta ou identificar pacientes.
+- O [Censo Escolar](https://servicodados.ibge.gov.br/api/v1/pesquisas/13/indicadores) e o
+  [Ideb](https://servicodados.ibge.gov.br/api/v1/pesquisas/40/indicadores) usam rede municipal.
+  O gasto por matrícula usa somente a subfunção 365 e a soma de creche e pré-escola.
+  O Ideb é dos anos iniciais. A subfunção 361 abrange todo o ensino fundamental.
+- O [SINISA](https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/resultados-sinisa/resultados-sinisa-2025)
+  distingue população com rede, parcela tratada do esgoto coletado e despesa da prestadora.
+  O extrato municipal arquivado inclui cabeçalhos e SHA-256 do ZIP. A rotina procura
+  novas edições no padrão anual do Ministério. Mudanças de formato podem exigir revisão.
+- Para a carga inicial execute `python -m acervo.coletar --fontes prefeitura_cargos,inep_escola,sinisa_esgoto,sus_atendimentos,regiao --desde 2022`.
+  Reaplique `bash instalar.sh` no servidor para agendar as fontes. Em caso de falha,
+  consulte `/atualizacoes` e repita o escopo, por exemplo
+  `python -m acervo.coletar --fontes regiao --escopos consultas`.
+
+## Serviços e contas
+
+Abra [/temas](http://127.0.0.1:8430/temas) ou consulte `/api/temas?ano=2025`.
+Sem ano, usa a última [DCA disponível](https://apidatalake.tesouro.gov.br/docs/siconfi/).
+O coletor revisita os exercícios encerrados desde 2022 e preserva o último resultado
+se a declaração ainda não saiu, vier paginada ou faltar uma conta essencial.
+
+- I-E mostra pagamentos por função e subfunções selecionadas. I-D mostra pessoal
+  e encargos por natureza. Há sobreposição. As participações usam o total pago,
+  sem calcular limites legais. Os dados não identificam servidores individuais.
+- I-C compara transferências correntes brutas da União com a receita bruta.
+  Repasse de capital e dedução do Fundeb aparecem à parte. SUS e FNDE são
+  repasses recebidos, sem inferir qual despesa financiaram.
+- `/api/painel` agrupa alíneas do TCE 171, 171151 (FPM), 1713 (SUS) e 1714 (FNDE).
+  `repasses_correntes` separa entradas, negativos e líquido por mês.
+  Com 12 meses de repasses, o painel temático compara entradas positivas com a DCA.
+  Diferenças podem refletir estornos e critérios de registro.
+- [Censo 9397](https://sidra.ibge.gov.br/tabela/9397) usa o último ano censitário
+  disponível mesmo quando o exercício fiscal é outro. A base 46292 é o total
+  de moradores em domicílios particulares permanentes ocupados. A categoria
+  46290 inclui 72110 e 72111. Rede pluvial está incluída.
+- Em ambas as fontes use `medida` e `unidade`. O campo `valor` fica nulo para
+  impedir somas de subtotais com lançamentos. `registro` aponta para
+  `/api/registros/<id>`. Ausência de informação não significa zero.
+
+## Cidade em números
+
+Abra [/painel](http://127.0.0.1:8430/painel) ou consulte `/api/painel?ano=2026`.
+O ano padrão é o mais recente com dados do TCE ou IBGE. O painel consulta o SQLite
+local em uma única transação, sem rede ou agente. A coleta semanal revisita as séries
+inteiras mesmo com `--desde`. O histórico é pequeno e pode receber revisões.
+
+- [Censo](https://sidra.ibge.gov.br/tabela/4709), [estimativas](https://sidra.ibge.gov.br/tabela/6579)
+  e [PIB](https://sidra.ibge.gov.br/tabela/5938) usam o município 3553807.
+  O campo `medida` contém pessoas ou reais (mil reais × 1.000). O campo `valor`
+  fica nulo para evitar somas com transações. A data 01/01 representa o ano.
+- `totais` inclui somente `meses_comuns`, com receitas após deduções e pagamentos
+  do TCE. Para conferir um mês use
+  `/api/registros?fonte=tce_despesas&escopo=2026-01&evento=Valor+Pago`.
+  Não some etapas da despesa. Pode haver repasses entre órgãos.
+- `comparacao_nominal` usa a interseção de meses válidos nos dois anos.
+  Variação percentual exige base positiva. Ausências geram null.
+  O cálculo por habitante usa a população do ano escolhido, sem interpolação.
+- Para atualizar uma instalação existente, rode `bash instalar.sh` no servidor
+  e `python3 -m acervo.coletar --fontes ibge_cidade,ibge_esgoto,tesouro_dca` para antecipar a coleta semanal.
+  Testes locais com `python -m unittest`.
 
 Para incluir uma fonte nova, crie uma classe em `acervo/fontes.py` com `escopos_padrao`, `baixar` e `limpar`, e registre em `FONTES`.
 

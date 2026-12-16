@@ -13,6 +13,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import banco
+from .painel import painel
+from .temas import temas
+from .indicadores import indicadores
+from .regiao import comparacao
 from .fontes import FONTES, sem_acento
 
 TITULO = "Acervo de Transparência · Taquarituba/SP"
@@ -39,6 +43,9 @@ def filtros_registros(p):
         w.append("r.data >= ?"); a.append(p["desde"])
     if p.get("ate"):
         w.append("r.data <= ?"); a.append(p["ate"])
+    if p.get("evento"):
+        w.append("EXISTS (SELECT 1 FROM versoes v2 WHERE v2.hash=r.hash AND json_extract(v2.dados, '$.evento') = ?)")
+        a.append(p["evento"])
     if p.get("escopo"):
         w.append("r.escopo = ?"); a.append(p["escopo"])
     for nome, op in (("valor_min", ">="), ("valor_max", "<=")):
@@ -215,7 +222,7 @@ def pagina(titulo, corpo):
 <link rel="alternate" type="application/json" href="/api">
 <style>{CSS}</style></head><body>
 <header><a class="marca" href="/">{esc(TITULO)}</a>
-<nav><a href="/">Acervo</a><a href="/busca">Buscar</a><a href="/atualizacoes">Atualizações</a><a href="/sobre">Sobre e API</a></nav></header>
+<nav><a href="/">Acervo</a><a href="/painel">Cidade em números</a><a href="/temas">Por tema</a><a href="/servicos">Serviços e gastos</a><a href="/regiao">Comparar cidades</a><a href="/busca">Buscar</a><a href="/atualizacoes">Atualizações</a><a href="/sobre">Sobre e API</a></nav></header>
 <main>{corpo}</main>
 <footer>Dados públicos copiados automaticamente das fontes oficiais e limpos por script, sem edição manual.
 Sempre confira na origem antes de citar. Cada atualização fica registrada em
@@ -231,7 +238,9 @@ def form_filtros(p, fonte=None):
                     for k, n in (("-data", "mais recentes"), ("data", "mais antigos"),
                                  ("-valor", "maior valor"), ("valor", "menor valor"),
                                  ("alterado", "alterados por último")))
-    return f"""<form class="filtros" method="get">
+    extras = "".join(f'{k} <input name="{k}" size="12" value="{esc(p[k])}"> '
+                     for k in ("escopo", "evento") if p.get(k))
+    return f"""<form class="filtros" method="get">{extras}
 <input name="q" value="{esc(p.get('q'))}" placeholder="buscar (ex.: merenda, nome do fornecedor, CNPJ)">{sel}<br>
 de <input type="date" name="desde" value="{esc(p.get('desde'))}"> até <input type="date" name="ate" value="{esc(p.get('ate'))}">
 valor mín. <input name="valor_min" size="8" value="{esc(p.get('valor_min'))}">
@@ -261,8 +270,329 @@ def lista_html(con, p, fonte=None):
     api = "/api/registros" + qs(p, limite=POR_PAGINA)
     csvq = "/api/registros" + qs({**p, "formato": "csv", "limite": LIMITE_MAX})
     nav += f'· <a href="{esc(api)}">ver em JSON</a> · <a href="{esc(csvq)}">baixar CSV</a></div>'
-    resumo_txt = f"<p class='sub'>{total:,} itens".replace(",", ".") + (f" · soma dos valores: {reais(soma)}" if soma else "") + "</p>"
+    resumo_txt = f"<p class='sub'>{total:,} itens".replace(",", ".") + (f" · soma dos valores: {reais(soma)}" if soma is not None and (p.get("fonte") == "tce_receitas" or p.get("evento") == "Valor Pago") else "") + "</p>"
     return resumo_txt + (f'<ol class="lista">{"".join(itens)}</ol>' if itens else "<p>Nada encontrado.</p>") + nav
+
+
+def html_comparacao(d):
+    ano = d["ano"]
+    cidades = d["municipios"]
+    links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>" for a in d["anos"])
+    partes = [f'<h1>Taquarituba e região · {ano or "sem dados"}</h1><nav>{links}</nav>',
+              f'<p class="sub">{esc(d["metodo"])}</p>',
+              '<p>O traço indica falta de dados comparáveis. Cada barra usa o maior valor da própria linha.</p>']
+    meses = d["meses_sus_referencia"]
+    if meses:
+        partes.append('<p>Meses de processamento das consultas · ' + ", ".join(m[5:] for m in meses) + '</p>')
+    else:
+        partes.append('<p>Sem meses de referência de Taquarituba.</p>')
+    partes.append('<div style="overflow:auto"><table><thead><tr><th>Indicador</th>')
+    for c in cidades:
+        partes.append(f'<th>{esc(c["nome"])}</th>')
+    partes.append('</tr></thead><tbody>')
+    for k, meta in d["metricas"].items():
+        valores = [c["indicadores"][k] for c in cidades]
+        maior = max([v for v in valores if v is not None] + [0])
+        partes.append(f'<tr><th scope="row">{esc(meta["nome"])} ({esc(meta["unidade"])})</th>')
+        for i, valor in enumerate(valores):
+            if valor is None:
+                partes.append('<td>—</td>')
+                continue
+            texto = f"{valor:,}" if isinstance(valor, int) else f"{valor:,.2f}"
+            texto = texto.translate(str.maketrans(",.", ".,"))
+            cor = "#086859" if i == 0 else "#486691"
+            largura = max(0, valor) / maior * 100 if maior else 0
+            partes.append(f'<td>{texto}<div style="background:{cor};width:{largura:.2f}%;height:6px"></div></td>')
+        partes.append('</tr>')
+    partes.append('</tbody></table></div>')
+    if meses:
+        for c in cidades:
+            if c["indicadores"]["consultas"] is None:
+                partes.append(f'<p class="sub">{esc(c["nome"])} · registros de consultas em '
+                              f'{len(set(meses) & set(c["meses_disponiveis"]))} de {len(meses)} meses. '
+                              'A falta de lançamentos não comprova falta de atendimento.</p>')
+    partes.append('<h2>Conferir na origem</h2>')
+    for c in cidades:
+        partes.append(f'<details><summary>{esc(c["nome"])}</summary>')
+        for chave, rid in sorted(c["registros"].items()):
+            v = c["valores_origem"][chave]
+            partes.append(f'<div><a href="/registro/{rid}">{esc(chave)} · {esc(v)}</a></div>')
+        partes.append('</details>')
+    partes.append(f'<p><a href="/api/regiao?ano={ano}">Comparação em JSON</a></p>')
+    return pagina("Comparação regional", "".join(partes))
+
+
+def html_servicos(d):
+    ano = d["ano"]
+    anos = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>" for a in d["anos"])
+    partes = [f"""<h1>Serviços e gastos de Taquarituba</h1>
+        <p>Compare os anos nas tabelas. Escolha o ano dos detalhes · {anos}</p>
+        <nav><a href="#ensino">Ensino</a><a href="#sus">Consultas</a>
+        <a href="#quadro">Servidores</a><a href="#rede">Esgoto</a></nav>
+        <p class="sub">O traço indica dado indisponível. Os valores estão em reais de cada ano.</p>"""]
+
+    def link(item, texto):
+        return f'<a href="/registro/{item["registro"]}">{esc(texto)}</a>'
+
+    def gasto(r, k):
+        v = r["pagamentos"].get(k)
+        return link(v, reais(v["medida"])) if v else None
+
+    def tabela(colunas, linhas):
+        partes.append('<div style="overflow:auto"><table><thead><tr>')
+        partes.extend(f"<th>{c}</th>" for c in colunas)
+        partes.append("</tr></thead><tbody>")
+        for linha in linhas:
+            partes.append("<tr>")
+            for v in linha:
+                partes.append(f'<td>{v if v is not None and v != "" else "—"}</td>')
+            partes.append("</tr>")
+        partes.append("</tbody></table></div>")
+
+    def secao(id_, titulo, i):
+        partes.append(f'<h2 id="{id_}">{titulo}</h2><p class="sub">{esc(d["metodo"][i])}</p>')
+
+    serie = d["serie"]
+    secao("ensino", "Quanto foi pago em educação infantil por matrícula?", 1)
+    tabela(["Ano", "Creche e pré", "Pago em educação infantil", "Por matrícula"],
+           ([r["ano"], r["matriculas_infantil"], gasto(r, "educacao_365"),
+             reais(r["infantil_por_matricula"])] for r in serie))
+    partes.append("<h3>Ensino fundamental municipal</h3>")
+    tabela(["Ano", "Matrículas do 1º ao 5º", "Ideb inicial (0 a 10)", "Pago em todo o fundamental"],
+           ([r["ano"], r["matriculas_1_a_5"], r["ideb_1_a_5"], gasto(r, "educacao_361")] for r in serie))
+    if d["escola"]:
+        partes.append(f'<details><summary>Detalhes da rede municipal em {ano}</summary>')
+        for v in d["escola"].values():
+            partes.append(f'<div>{esc(v["nome"])} · {link(v, v["medida"])}</div>')
+        partes.append("</details>")
+
+    secao("sus", "Consultas médicas em atenção primária", 2)
+    tabela(["Ano", "Meses", "Consultas", "Pago em atenção básica", "Gasto por consulta registrada"],
+           ([r["ano"], len(r["meses_sus"]) or None, r["procedimentos"].get("0301010064"),
+             gasto(r, "saude_301"), reais(r["atencao_basica_por_consulta_primaria"])] for r in serie))
+    if d["sus"]:
+        partes.append(f"<h3>Produção ambulatorial em {ano}</h3>")
+        codigos = sorted({k for mes in d["sus"].values() for k in mes})
+        nomes = {k: v["nome"].capitalize() for mes in d["sus"].values() for k, v in mes.items()}
+        tabela(["Mês"] + [esc(nomes[k]) for k in codigos],
+               ([m] + [link(mes[k], mes[k]["quantidade"]) if k in mes else None for k in codigos]
+                for m, mes in d["sus"].items()))
+
+    secao("quadro", "Quantas pessoas trabalham na Prefeitura?", 0)
+    tabela(["Folha", "Servidores", "Vínculos", "Pessoal e encargos no ano"],
+           ([r["folha"] or r["ano"], (r["quadro"] or {}).get("servidores"),
+             (r["quadro"] or {}).get("vinculos"), gasto(r, "pessoal")] for r in serie))
+    for mes, folha in sorted(d["folhas"].items(), reverse=True):
+        linhas = sorted(((k, v) for k, v in folha.items() if k != "total"),
+                        key=lambda par: (-par[1]["servidores"], par[0]))
+        if not linhas:
+            continue
+        partes.append(f'<details><summary>{mes} · ver {len(linhas)} cargos</summary>')
+        topo = linhas[0][1]["servidores"]
+        tabela(["Cargo", "Pessoas", "Vínculos"],
+               ([link(v, cargo), f'<meter min="0" max="{topo}" value="{v["servidores"]}"></meter> '
+                  f'{v["servidores"]}', v["vinculos"]] for cargo, v in linhas))
+        partes.append("</details>")
+
+    secao("rede", "Rede de esgoto e tratamento", 3)
+    partes.append("<p>O percentual tratado considera só o esgoto coletado. Uma economia ativa "
+                  "é uma unidade atendida, como uma residência ou loja.</p>")
+    for r in serie:
+        if r["sinisa"]:
+            prestador = next(iter(r["sinisa"].values()))["prestador"]
+            partes.append(f'<h3>{r["ano"]} · {esc(prestador)} · SINISA</h3>')
+            for v in r["sinisa"].values():
+                unidade = "%" if v["unidade"] == "Percentual" else " " + v["unidade"]
+                valor = str(v["medida"]).replace(".", ",") + unidade
+                partes.append(f'<p>{esc(v["nome"])} · {link(v, valor)}</p>')
+            municipal = gasto(r, "saneamento") or "sem registro específico"
+            partes.append(f'<p>Pagamento municipal na função saneamento · {municipal}</p>')
+    if not any(r["sinisa"] for r in serie):
+        partes.append("<p>Sem dados do SINISA no acervo.</p>")
+    partes.append(f'<p><a href="/api/servicos?ano={ano}">Dados e metodologia em JSON</a></p>')
+    return pagina("Serviços e gastos", "".join(partes))
+
+
+def html_temas(d):
+    ano = d["ano"]
+    contas = d["contas"]
+    links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>"
+                       for a in d["anos"])
+    partes = [f'<h1>Serviços e contas de Taquarituba</h1><nav>Exercício · {links}</nav>']
+
+    def referencia(item, texto):
+        return f'<a href="/registro/{item["registro"]}">{esc(texto)}</a>'
+
+    def barra(pct):
+        if pct is None:
+            return ""
+        texto = f"{pct:.2f}%".replace(".", ",")
+        return (f'<meter min="0" max="100" value="{pct}" aria-label="{texto}" '
+                f'style="width:45%;height:20px"></meter> <b>{texto}</b>')
+
+    if contas:
+        partes.append(f'<p>Em {ano}, os órgãos municipais declararam '
+                      + referencia(contas["pago"], reais(contas["pago"]["medida"]))
+                      + ' em pagamentos. Saúde e educação incluem despesas de pessoal. '
+                      'Somar essas áreas com a folha contaria parte dos gastos duas vezes.</p>')
+        if d["populacao"]:
+            partes.append(f'<p class="sub">Médias calculadas com {d["populacao"]} habitantes. '
+                          'A comparação com o ano anterior não desconta a inflação.</p>')
+        else:
+            partes.append('<p>Sem população do mesmo ano para calcular médias.</p>')
+        for k, g in d["grupos"].items():
+            partes.append(f'<h2>{esc(g["titulo"])}</h2>')
+            if g["valor"] is None:
+                partes.append("<p>Sem pagamento identificado nessa função na declaração. "
+                              "Pode haver serviços prestados por outras entidades.</p>")
+                continue
+            linha = referencia(contas[k], reais(g["valor"]))
+            if g["por_habitante"] is not None:
+                linha += f' · {reais(g["por_habitante"])} por habitante'
+            partes.append(f"<p>{linha}</p>")
+            base = "da receita bruta" if k == "uniao_corrente" else "dos pagamentos"
+            if g["percentual"] is not None:
+                partes.append(f'<div>{barra(g["percentual"])} {base}</div>')
+            if g["variacao_pct"] is not None:
+                pct = f'{g["variacao_pct"]:+.2f}%'.replace(".", ",")
+                partes.append(f'<p class="sub">{pct} em relação a {int(ano)-1}, '
+                              f'quando o valor foi {reais(g["anterior"])}.</p>')
+            if k == "pessoal":
+                partes.append("<p>O total inclui encargos sociais. Veja <a href=\"/servicos#quadro\">servidores por cargo</a>. Não informa "
+                              "o salário médio ou o percentual legal de despesa com pessoal.</p>")
+            if k == "uniao_corrente":
+                partes.append("<p>Repasses brutos, antes das deduções. Os destaques abaixo incluem "
+                              "o Fundo de Participação dos Municípios, o SUS e o FNDE.</p>")
+            if g["detalhes"]:
+                partes.append("<p>Alguns componentes já incluídos no total</p><ul>")
+                for chave in g["detalhes"]:
+                    item = contas[chave]
+                    nome = item["nome"].split("-", 1)[-1].replace("¿", " ").strip()
+                    partes.append(f'<li>{esc(nome)} · {referencia(item, reais(item["medida"]))}</li>')
+                partes.append("</ul>")
+            if k == "uniao_corrente":
+                for chave, nome in (("deducao_fundeb", "Dedução para o Fundeb sobre repasses correntes"),
+                                    ("uniao_capital", "Repasses de capital, contabilizados à parte")):
+                    item = contas.get(chave)
+                    valor = referencia(item, reais(item["medida"])) if item else "sem registro"
+                    partes.append(f"<p>{nome} · {valor}</p>")
+        partes.append("<h2>Conferência com os pagamentos do TCE</h2>")
+        dif = d["diferenca_pago_dca_menos_tce"]
+        texto = ("Faltam meses comparáveis para conferir o ano." if dif is None else
+                 "Os totais anuais coincidem." if dif == 0 else
+                 f"A diferença entre a declaração e o TCE é de {reais(dif)}. Confira os critérios das fontes.")
+        partes.append(f'<p>{texto} <a href="/painel?ano={ano}">Consultar meses</a></p>')
+    else:
+        partes.append(f'<p>Sem declaração anual disponível para {ano or "consulta"}.</p>')
+
+    for k, dif in d["diferenca_repasses_dca_menos_entradas_tce"].items():
+        nome = "Repasses correntes" if k == "uniao_corrente" else k.upper()
+        partes.append(f'<div>{nome} · diferença entre valor bruto declarado e entradas '
+                      f'positivas do TCE em {ano} · {reais(dif)}</div>')
+    partes.append('<p><a href="/painel">Acompanhar os repasses mensais mais recentes</a></p>')
+    e = d["esgotamento"]
+    if e:
+        categorias = e["categorias"]
+        partes.append(f'<h2>Como o esgoto era destinado no Censo de {e["ano"]}?</h2>')
+        if "46292" in categorias:
+            total = categorias["46292"]
+            partes.append(f'<p>{esc(e["universo"])} · {referencia(total, total["medida"])} pessoas. '
+                          'A ligação à rede não comprova tratamento do esgoto.</p>')
+        for codigo, item in categorias.items():
+            if codigo in ("46292", "72110", "72111"):
+                continue
+            partes.append(f'<div>{esc(item["nome"])} · {referencia(item, item["medida"])} pessoas'
+                          f'<br>{barra(item["percentual"])}</div>')
+    else:
+        partes.append("<p>Sem dados censitários de esgoto.</p>")
+    consulta = f"?ano={ano}" if ano else ""
+    partes.append(f'<p><a href="/api/temas{consulta}">Consultar indicadores em JSON</a></p>')
+    return pagina("Por tema", "".join(partes))
+
+
+def html_painel(d):
+    ano = d["ano"]
+    links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>"
+                       for a in d["anos"])
+    corpo = [f"""<h1>Taquarituba em {ano}</h1>
+        <p><a href="/temas">Ver os últimos dados de saúde, educação, saneamento, pessoal e repasses</a></p>
+        <details open><summary>Escolher ano</summary>{links}</details>
+        <h2>Quem mora aqui e quanto a cidade produz</h2>"""]
+    for chave, nome in (("censo", "Habitantes no Censo"), ("estimativa", "Habitantes estimados"),
+                        ("pib", "PIB anual")):
+        item = d["ibge"].get(chave)
+        if item:
+            v = item["medida"]
+            texto = reais(v) if chave == "pib" else f"{v:,}".replace(",", ".")
+            corpo.append(f'<div>{nome} · <a href="/registro/{item["registro"]}">{texto}</a></div>')
+    if not d["populacao"]:
+        corpo.append("<p>Sem população para este ano. O cálculo por habitante fica em aberto.</p>")
+    corpo.append('<p class="sub">O PIB mede a produção da economia local. A arrecadação municipal '
+                 'é o dinheiro que entrou nos órgãos públicos. '
+                 '<a href="/fonte/ibge_cidade">Ver série do IBGE</a></p>')
+    if "pib" not in d["ibge"]:
+        corpo.append("<p>PIB indisponível para este ano no acervo.</p>")
+    t = d["totais"]
+    n = len(d["meses_comuns"])
+    corpo.append(f"<h2>Quanto entrou e quanto foi pago · {n} de 12 meses comparáveis</h2>")
+    if t:
+        corpo.append(f'<p>Entraram <b>{reais(t["receita"])}</b> e foram pagos <b>{reais(t["pago"])}</b>.</p>')
+        if t["pago_por_habitante"] is not None:
+            corpo.append(f'<p>Isso equivale a <b>{reais(t["pago_por_habitante"])}</b> por habitante '
+                         'no período. É uma média para comparar a escala dos gastos.</p>')
+    else:
+        corpo.append("<p>Ainda não há meses com as duas séries para comparar.</p>")
+    corpo.append(f'<p class="sub">{esc(d["metodo"])} A diferença entre entradas e pagamentos '
+                 'não indica o saldo em caixa.</p>')
+    rep = d["repasses_correntes"]
+    if rep:
+        corpo.append(f'<h2>Quanto veio da União em repasses correntes?</h2>'
+                     f'<p>{len(rep["meses"])} meses com registros em {ano}. {esc(rep["metodo"])}</p>')
+        for chave, nome in (("total", "Total"), ("fpm", "Fundo de Participação dos Municípios"),
+                            ("sus", "Sistema Único de Saúde"), ("fnde", "Fundo Nacional de Desenvolvimento da Educação")):
+            item = rep["totais"].get(chave)
+            if item:
+                corpo.append(f'<p><b>{nome} · {reais(item["liquido"])}</b><br>'
+                             f'Entradas {reais(item["entradas"])} · ajustes negativos {reais(item["negativos"])}</p>')
+        corpo.append("<details><summary>Conferir repasses líquidos por mês</summary>")
+        for mes, itens in rep["meses"].items():
+            corpo.append(f'<div>{mes} · {reais(itens["total"]["liquido"])}</div>')
+        corpo.append("</details>")
+    comp = d["comparacao_nominal"]
+    if comp:
+        corpo.append(f'<h2>O que mudou de {int(ano)-1} para {ano}?</h2>'
+                     f'<p class="sub">Meses comparados nos dois anos · {", ".join(comp["meses"])}. '
+                     'Valores sem correção pela inflação.</p>')
+        for k, nome in (("receita", "Receita"), ("pago", "Pagamentos")):
+            par = comp[k]
+            pct = par["variacao_pct"]
+            variacao = f" ({pct:+.2f}%)".replace(".", ",") if pct is not None else ""
+            corpo.append(f'<div>{nome} · de {reais(par["anterior"])} para '
+                         f'<b>{reais(par["atual"])}{variacao}</b></div>')
+    if any(m["receita"] is not None or m["pago"] is not None for m in d["meses"]):
+        corpo.append("""<h2>Mês a mês</h2><p class="sub">As barras usam a mesma escala em reais.
+            Clique nos valores para conferir os registros. Meses com lacunas ficam fora dos totais.</p>""")
+        maior = max(1, *(abs(m[k] or 0) for m in d["meses"] for k in ("receita", "pago")))
+        for m in d["meses"]:
+            mes = m["mes"]
+            corpo.append(f'<div style="padding:10px 0;border-top:1px solid #ddd"><b>{mes[5:]}/{ano}</b>')
+            for k, nome, cor, filtro in (
+                    ("receita", "Receita", "#087665", "tce_receitas"),
+                    ("pago", "Pago", "#305698", "tce_despesas&amp;evento=Valor+Pago")):
+                v = m[k]
+                if v is None:
+                    corpo.append(f'<div class="sub">{nome} · sem dados válidos</div>')
+                    continue
+                url = f"/busca?escopo={mes}&amp;fonte={filtro}"
+                corpo.append(f'<div>{nome} · <a href="{url}">{reais(v)}</a></div>'
+                             f'<div style="height:8px;background:{cor};width:{abs(v)/maior*100:.3f}%"></div>')
+            corpo.append("</div>")
+    if t:
+        corpo.append("<h2>Quem fez os pagamentos nos meses comparáveis?</h2>")
+        for orgao, valor in t["pago_por_orgao"].items():
+            corpo.append(f"<p>{esc(orgao)} · <b>{reais(valor)}</b></p>")
+    corpo.append(f'<p><a href="/api/painel?ano={ano}">Baixar dados em JSON</a></p>')
+    return pagina("Cidade em números", "".join(corpo))
 
 
 def html_inicio(con, p):
@@ -404,7 +734,11 @@ def html_execucao(con, eid, p):
 
 
 def html_sobre(base):
-    ex = [("/api/fontes", "lista das coleções, quantos itens e quando foram atualizadas"),
+    ex = [("/api/regiao?ano=2025", "comparação regional de serviços e gastos"),
+          ("/api/servicos?ano=2025", "cargos, produção ambulatorial, matrículas, Ideb, esgoto e gastos"),
+          ("/api/temas", "saúde, educação, saneamento, pessoal e repasses federais"),
+          ("/api/painel?ano=2025", "população, PIB e execução mensal"),
+          ("/api/fontes", "lista das coleções, quantos itens e quando foram atualizadas"),
           ("/api/registros?fonte=pncp_contratos&q=merenda", "busca por palavras (sem acento, todas precisam aparecer)"),
           ("/api/registros?fonte=tce_despesas&pessoa=NOME&desde=2026-01-01&ordem=-valor", "filtros por fornecedor, período e ordem"),
           ("/api/registros/1", "um item completo, com todas as versões que já teve"),
@@ -447,15 +781,20 @@ Base: {base}
 ## Endpoints
 - GET /api : índice da API e parâmetros
 - GET /api/fontes : coleções, total de itens, período coberto e data da última coleta
-- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv
+- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv
 - GET /api/registros/{{id}} : item completo e histórico de versões
+- GET /api/regiao?ano=2025 : Taquarituba, Itaí, Itaporanga e Piraju. Compare apenas valores disponíveis no mesmo ano e meses_sus_referencia. A fonte regiao contém somente municípios vizinhos. Para dados locais, filtre a fonte municipal desejada.
+- GET /api/servicos?ano=2025 : serie anual com gastos, matrículas, Ideb, consultas, quadro de pessoal e SINISA. ano seleciona detalhes de escola, folhas e sus. Padrão última DCA. Leia metodo. Use medida e unidade nos registros, sem somar totais com cargos. Procedimentos não representam pacientes únicos.
+- GET /api/temas?ano=2025 : cinco áreas, variação, valores por habitante, conferência com o TCE e último Censo de esgoto. Sem ano usa a última DCA. Leia metodo, base e esgotamento.ano. Em tesouro_dca e ibge_esgoto use medida e unidade, sem somar subtotais. contas contém IDs para /api/registros/{{id}}.
+- GET /api/painel?ano=2025 : população, PIB nominal em BRL, receitas, repasses_correntes (total, FPM, SUS, FNDE) e pagamentos mensais. Sem ano usa o último disponível. Totais só para meses_comuns. null significa indisponível. Confira metodo.
+- Em ibge_cidade use dados.medida e dados.unidade. Janeiro indica o ano de referência. valor fica nulo para não somar indicadores com transações.
 - GET /api/resumo : totais agrupados. agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros
 - GET /api/execucoes e /api/execucoes/{{id}} : registro de coletas e eventos
 - GET /api/auditoria/verificar : confere a cadeia de hashes
 
 ## Como usar bem
 - Campos comuns em todo item: data, valor (reais, float), orgao, pessoa (fornecedor), titulo, link (página na origem).
-- Em tce_despesas, o mesmo empenho aparece em vários eventos (Empenhado, Valor Liquidado, Valor Pago, Anulação, Reforço). Para saber quanto foi pago, filtre q="valor pago" ou agrupe por evento; não some todos os eventos juntos.
+- Em tce_despesas, o mesmo empenho aparece em vários eventos (Empenhado, Valor Liquidado, Valor Pago, Anulação, Reforço). Para saber quanto foi pago, filtre evento=Valor+Pago ou agrupe por evento; não some todos os eventos juntos.
 - Em tce_receitas, valores negativos são deduções (por exemplo, a parte do ICMS e do FPM que vai para o FUNDEB).
 - Itens com removido_na_origem=true sumiram da fonte; são mantidos como histórico.
 - Antes de publicar um número, confira no link de origem do item e cite a fonte e a data da coleta.
@@ -466,9 +805,13 @@ def api_indice(base):
     return {"nome": TITULO, "base": base, "autenticacao": "nenhuma (somente leitura)",
             "documentacao": base + "/sobre", "para_agentes": base + "/llms.txt",
             "endpoints": {
+                "/api/regiao": "comparação regional por ano",
+                "/api/servicos": "indicadores de serviço e gastos, detalhes por ano=AAAA",
+                "/api/temas": "contas anuais e saneamento, ano=AAAA opcional",
+                "/api/painel": "indicadores anuais e mensais, ano=AAAA opcional",
                 "/api/fontes": "coleções disponíveis e situação",
                 "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, desde, ate, valor_min, valor_max, "
-                                  "escopo, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
+                                  "escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
                 "/api/registros/{id}": "item completo com histórico",
                 "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros",
                 "/api/execucoes": "registro de coletas (parâmetros: fonte, limite, pagina)",
@@ -530,6 +873,30 @@ class Manipulador(BaseHTTPRequestHandler):
         m = re.fullmatch
         if c == "/":
             return self.enviar(200, html_inicio(con, p))
+        if c in ("/regiao", "/api/regiao"):
+            con.execute("BEGIN")
+            dados = comparacao(con, p.get("ano"))
+            if c == "/api/regiao":
+                return self.json(dados)
+            return self.enviar(200, html_comparacao(dados))
+        if c in ("/servicos", "/api/servicos"):
+            con.execute("BEGIN")
+            dados = indicadores(con, p.get("ano"))
+            if c == "/api/servicos":
+                return self.json(dados)
+            return self.enviar(200, html_servicos(dados))
+        if c in ("/temas", "/api/temas"):
+            con.execute("BEGIN")
+            dados = temas(con, p.get("ano"))
+            if c == "/api/temas":
+                return self.json(dados)
+            return self.enviar(200, html_temas(dados))
+        if c in ("/painel", "/api/painel"):
+            con.execute("BEGIN")
+            dados = painel(con, p.get("ano"))
+            if c == "/api/painel":
+                return self.json(dados)
+            return self.enviar(200, html_painel(dados))
         if c == "/busca":
             return self.enviar(200, html_busca(con, p))
         if c == "/sobre":

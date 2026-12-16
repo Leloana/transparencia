@@ -19,6 +19,9 @@ cat >> "$TMP" <<EOF
 */5 * * * * $DIR/atualizar.sh
 15 */3 * * * $DIR/coletar.sh --fontes pncp_contratos,pncp_licitacoes
 40 5 * * *  $DIR/coletar.sh --fontes tce_despesas,tce_receitas
+10 4 * * 1  $DIR/coletar.sh --fontes ibge_cidade,ibge_esgoto,tesouro_dca,inep_escola,prefeitura_cargos,sus_atendimentos
+0 1 * * 3  $DIR/coletar.sh --fontes regiao
+20 2 8 * * $DIR/coletar.sh --fontes sinisa_esgoto
 30 3 * * 0  $DIR/coletar.sh --verificar
 # <<< acervo-transparencia
 EOF
