@@ -14,14 +14,39 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
 | `tce_receitas` | Receitas arrecadadas por mês | API do TCE-SP | todo dia 05:40 |
 | `pncp_contratos` | Contratos da Prefeitura | API do PNCP | a cada 3 horas |
 | `pncp_licitacoes` | Licitações e compras diretas | API do PNCP | a cada 3 horas |
+| `pncp_atas` | Atas de registro de preços | API do PNCP | a cada 3 horas |
+| `pncp_aditivos` | Termos aditivos e apostilamentos de contratos | API do PNCP | todo dia 05:40 |
+| `pncp_itens` | Itens e preços unitários das compras homologadas | API do PNCP | todo dia 05:40 |
+| `prefeitura_diario` | Diário Oficial Eletrônico de Taquarituba (`2020–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
+| `prefeitura_licitacoes` | Licitações publicadas no portal municipal (`2018–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
+| `prefeitura_legislacao` | Leis, decretos e portarias municipais (`2020–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
+| `prefeitura_concursos` | Concursos públicos e processos seletivos (`2014–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
+| `camara_proposicoes` | Vereadores, pautas, projetos, indicações e requerimentos | Câmara de Taquarituba (HTML) | todo dia 05:40 |
+| `itai_diario` | Diário Oficial Eletrônico de Itaí | Dados Abertos · Itaí | todo dia 05:40 |
+| `itai_licitacoes` | Licitações publicadas no portal de Itaí | Dados Abertos · Itaí | todo dia 05:40 |
 | `ibge_cidade` | Censo, estimativas populacionais e PIB nominal | IBGE SIDRA | segunda às 04:10 |
+| `ibge_ipca` | IPCA mensal e média anual (deflator) | IBGE SIDRA | segunda às 04:10 |
+| `ibge_demografia` | Urbano/rural, cor/raça, alfabetização e pirâmide (Censo 2022) | IBGE SIDRA | segunda às 04:10 |
+| `ibge_economia` | Empresas/salários (CEMPRE), lavouras (PAM) e pecuária (PPM) | IBGE SIDRA | segunda às 04:10 |
 | `tesouro_dca` | Contas anuais desde 2022 | Tesouro Nacional · Siconfi | segunda às 04:10 |
+| `tesouro_fiscal` | Limites LRF (RGF) e execução orçamentária (RREO) | Tesouro Nacional · Siconfi | segunda às 04:10 |
 | `ibge_esgoto` | Moradores por tipo de esgotamento | IBGE SIDRA | segunda às 04:10 |
-| `prefeitura_cargos` | Servidores e vínculos ativos por cargo | Prefeitura, entidade 001 | segunda às 04:10 |
+| `ibge_domicilios` | Domicílios por abastecimento de água e coleta de lixo | IBGE SIDRA | segunda às 04:10 |
+| `prefeitura_cargos` | Servidores e vínculos ativos por cargo (`2023–2026`) | Prefeitura, entidade 001 | segunda às 04:10 |
+| `camara_cargos` | Servidores e vínculos ativos da Câmara por cargo | Câmara Municipal (Fiorilli) | segunda às 04:10 |
 | `sus_atendimentos` | Consultas e urgências por processamento | SIA/SUS | segunda às 04:10 |
-| `inep_escola` | Matrículas e Ideb municipais | Inep via IBGE | segunda às 04:10 |
+| `sus_cnes` | Estabelecimentos de saúde e unidades SUS | Ministério da Saúde · CNES | segunda às 04:10 |
+| `mds_protecao` | CadÚnico, Bolsa Família, BPC e equipamentos SUAS (`2022–2026`) | MDS · SAGI | segunda às 04:10 |
+| `inep_escola` | Matrículas, docentes, escolas e Ideb (iniciais, finais, médio) | Inep via IBGE | segunda às 04:10 |
+| `fnde_pnae` | Repasses da alimentação escolar (PNAE) por ordem bancária | FNDE / SIMAD | segunda às 04:10 |
+| `fnde_pnate` | Repasses do transporte escolar (PNATE) por ordem bancária | FNDE / SIMAD | segunda às 04:10 |
+| `sinisa_agua` | Abastecimento de água, perdas e desempenho (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_esgoto` | Rede, tratamento e despesas da prestadora | Ministério das Cidades | dia 8 às 02:20 |
-| `regiao` | Séries dos três vizinhos | Mesmas bases nacionais | quarta às 01:00 |
+| `sinisa_residuos` | Coleta de resíduos, seletiva e despesas (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
+| `sinisa_drenagem` | Drenagem, pavimentação e risco hidrológico (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
+| `tce_iegm` | Índice de Efetividade da Gestão Municipal (IEG-M e 7 dimensões) | Painel IEG-M · TCE-SP | dia 8 às 02:20 |
+| `cgu_emendas` | Emendas parlamentares federais pagas | Portal da Transparência · CGU | dia 8 às 02:20 |
+| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA, PNAE, Emendas, TCE mensal) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
 
 ## Serviços e comparação regional
 
@@ -29,9 +54,13 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
   e as folhas, meses de saúde e etapas escolares do ano escolhido. Sem ano usam a última DCA.
 - [Comparar cidades](http://127.0.0.1:8430/regiao) e `/api/regiao?ano=2025` mantêm os quatro
   municípios no mesmo ano. Os códigos IBGE são 3553807 (Taquarituba), 3521804 (Itaí),
-  3522802 (Itaporanga) e 3538808 (Piraju). Os dados dos vizinhos ficam na fonte
+  3515400 (Fartura) e 3553005 (Taguaí). Os dados dos vizinhos ficam na fonte
   `regiao`, com `municipio_ibge` e `origem`. Para cada município, `registros` indica os
   IDs do acervo e `valores_origem` permite conferir os cálculos. Valores ausentes viram null.
+  Municípios fora do grupo ficam no histórico e podem ser consultados por ID.
+  Para repetir só as consultas do SUS em caso de indisponibilidade do DATASUS,
+  use `python -m acervo.coletar --fontes regiao --escopos consultas`.
+  Para carregar o grupo após uma troca, use `python -m acervo.coletar --fontes regiao --desde 2022`.
 - O [portal de pessoal](https://taquaritubasp3.dcfiorilli.com.br:879/transparencia/versaoJson/DadosAbertos/)
   fornece a listagem mensal. O coletor exclui desligamentos até o fim do mês, distingue ID
   de registro funcional e descarta dados individuais **antes de arquivar**. Não some cargos
@@ -118,8 +147,8 @@ Para incluir uma fonte nova, crie uma classe em `acervo/fontes.py` com `escopos_
 
 Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
 
-- Site: `/`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
-- API: `/api`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/auditoria/verificar`
+- Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
+- API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/auditoria/verificar`
 - Para agentes: `/llms.txt` explica tudo em texto curto.
 
 ## Deploy

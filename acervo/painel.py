@@ -54,6 +54,21 @@ def painel(con, ano=None):
     pop = cidade.get("censo") or cidade.get("estimativa")
     populacao = pop["medida"] if pop else None
 
+    ipca_row = con.execute("""
+        SELECT json_extract(dados,'$.medida'), r.id FROM registros r JOIN versoes v USING(hash)
+        WHERE fonte='ibge_ipca' AND removido=0 AND data=?
+          AND json_extract(dados,'$.indicador')='ipca_media_anual'
+    """, (ano + "-01-01",)).fetchone()
+    ipca_base = con.execute("""
+        SELECT substr(data,1,4), json_extract(dados,'$.medida') FROM registros r JOIN versoes v USING(hash)
+        WHERE fonte='ibge_ipca' AND removido=0 AND json_extract(dados,'$.indicador')='ipca_media_anual'
+        ORDER BY data DESC LIMIT 1
+    """).fetchone()
+    pib_real = None
+    if cidade.get("pib") and ipca_row and ipca_base and ipca_row[0]:
+        pib_real = {"valor": round(cidade["pib"]["medida"] * (ipca_base[1] / ipca_row[0]), 2),
+                    "base_ano": ipca_base[0]}
+
     # Soma em centavos. Uma linha sem valor invalida o total daquela série no mês.
     anterior_ano = str(int(ano) - 1)
     valores = defaultdict(dict)
@@ -101,7 +116,8 @@ def painel(con, ano=None):
             comparacao[k] = {"anterior": antes / 100, "atual": atual / 100,
                              "variacao_pct": round(100 * (atual - antes) / antes, 2) if antes > 0 else None}
     return {"repasses_correntes": repasses(con, ano), "comparacao_nominal": comparacao, "ano": ano, "anos": anos, "municipio_ibge": "3553807", "moeda": "BRL",
-            "ibge": cidade, "populacao": populacao, "meses": meses,
+            "ibge": cidade, "populacao": populacao, "ipca": ipca_row[0] if ipca_row else None, "pib_real": pib_real,
+            "meses": meses,
             "meses_comuns": comuns, "totais": totais,
             "metodo": "Meses com dados dos dois lados. Receitas após deduções e apenas Valor Pago "
                       "do TCE, incluindo previdência e Câmara. Pode haver transferências internas. "

@@ -46,8 +46,19 @@ class Escola:
     publicador = "Inep via IBGE Cidades"
     campos = {
         "13": {77883: ("creche", "Creche"), 5904: ("pre", "Pré-escola"),
-               **{77941 + i*4: (f"ano{i+1}", f"{i+1}º ano") for i in range(5)}},
-        "40": {78188: ("ideb", "Ideb municipal dos anos iniciais")},
+               **{77941 + i*4: (f"ano{i+1}", f"{i+1}º ano") for i in range(5)},
+               5913: ("medio", "Ensino médio"),
+               77889: ("docentes_creche_mun", "Docentes municipais em creche"),
+               5925: ("docentes_pre_mun", "Docentes municipais na pré-escola"),
+               77997: ("docentes_fund1_mun", "Docentes municipais nos anos iniciais"),
+               5934: ("docentes_medio", "Docentes no ensino médio"),
+               77895: ("escolas_creche_mun", "Escolas municipais com creche"),
+               5946: ("escolas_pre_mun", "Escolas municipais com pré-escola"),
+               78053: ("escolas_fund1_mun", "Escolas municipais dos anos iniciais"),
+               5955: ("escolas_medio", "Escolas de ensino médio")},
+        "40": {78188: ("ideb", "Ideb municipal dos anos iniciais"),
+               78192: ("ideb_finais", "Ideb público dos anos finais"),
+               78197: ("ideb_medio", "Ideb público do ensino médio")},
     }
 
     def escopos_padrao(self, hoje, desde=None):
@@ -75,8 +86,11 @@ class Escola:
                 v = float(n) if ideb else int(n)
                 if v < 0 or (ideb and not 0 <= v <= 10):
                     raise ValueError("Medida escolar fora da faixa")
+                unidade = ("docentes" if codigo.startswith("docentes_") else
+                           "escolas" if codigo.startswith("escolas_") else
+                           "pontos" if ideb else "matrículas")
                 itens.append(item(self, ano+"-01-01", codigo, nome, v,
-                                  "pontos" if ideb else "matrículas", self.url(escopo)))
+                                  unidade, self.url(escopo)))
         if len(vistos) != len(self.campos[escopo]) or not itens:
             raise ValueError("Censo ou Ideb incompleto")
         return itens
@@ -186,10 +200,12 @@ class Atendimentos:
             if codigo not in self.codigos or codigo in vistos or len(linha) != len(cols):
                 raise ValueError("Procedimento inválido")
             vistos.add(codigo)
-            valores = [int(v) if v != "-" else 0 for v in linha[1:-1]]
-            if sum(valores) != int(linha[-1]):
+            valores = [None if v == "-" else int(v) for v in linha[1:-1]]
+            if sum(v for v in valores if v is not None) != int(linha[-1]):
                 raise ValueError("Total divergente")
             for i, v in enumerate(valores, 1):
+                if v is None:
+                    continue
                 itens.append(item(self, f"{escopo}-{i:02d}-01", codigo, nome, v,
                                   "procedimentos", self.url, competencia=f"{escopo}-{i:02d}"))
         if not itens:

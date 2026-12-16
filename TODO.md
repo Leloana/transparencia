@@ -1,11 +1,17 @@
 # Checklist de dados municipais
 
-[Taquarituba](#taquarituba) · [Itaí](#itaí) · [Itaporanga](#itaporanga) · [Piraju](#piraju) · [Cobertura do banco](#cobertura-do-banco) · [Próximas pesquisas](#próximas-pesquisas)
+[Taquarituba](#taquarituba) · [Itaí](#itaí) · [Fartura](#fartura) · [Taguaí](#taguaí) · [Cobertura do banco](#cobertura-do-banco) · [Próximas pesquisas](#próximas-pesquisas)
 
 Levantamento de fontes em 16/12/2026. O universo de dados públicos é aberto. Este inventário cobre o banco local, os arquivos de pesquisa disponíveis e novas fontes identificadas.
 
 - [x] Encontrado no lugar indicado. **Banco** significa registro ativo, **arquivo** significa pesquisa local e **fonte** significa publicação ou catálogo localizado.
 - [ ] Ação pendente ou série ausente do banco. Ausência de registro não significa valor zero nem inexistência do serviço.
+
+## Grupo regional
+
+Taquarituba é a referência para Itaí, Fartura e Taguaí. Os demais municípios ficam apenas no histórico.
+
+- [ ] Revalidar as consultas de Fartura e Taguaí. Em 16/12/2026 o DATASUS não respondeu. Repetir `python -m acervo.coletar --fontes regiao --escopos consultas` e atualizar o inventário.
 
 ## Ordem sugerida
 
@@ -20,11 +26,11 @@ Cada município tem uma lista própria. O comando `python -m acervo.inventario` 
 
 <!-- cobertura:inicio -->
 
-Posição do banco local até a execução 17. As datas são competências encontradas, não datas de coleta.
+Posição do banco local até a execução 68. As datas são competências encontradas, não datas de coleta.
 
 ### Taquarituba · IBGE 3553807
 
-87.676 registros ativos.
+239.459 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2001, 2002, 2003, 2004, 2005, 2006, 2008, 2009, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2024, 2025, 2026
@@ -39,31 +45,61 @@ Posição do banco local até a execução 17. As datas são competências encon
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
 - [x] Transferências de capital da União · 2022, 2023
-- [x] Arrecadação mensal por rubrica · 22 meses entre 2025-01 e 2026-10
-- [x] Eventos de despesa e fornecedores · 22 meses entre 2025-01 e 2026-10
-- [ ] Licitações e compras diretas do PNCP
-- [ ] Contratos do PNCP
-- [x] Servidores e vínculos por cargo · 2023-12, 2024-12, 2025-12, 2026-10, 2026-11
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025, 2026
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025, 2026
+- [x] Arrecadação mensal por rubrica · 58 meses entre 2022-01 e 2026-10
+- [x] Eventos de despesa e fornecedores · 58 meses entre 2022-01 e 2026-10
+- [x] Licitações e compras diretas do PNCP · 36 meses entre 2024-01 e 2026-12
+- [x] Contratos do PNCP · 33 meses entre 2024-02 e 2026-12
+- [x] Atas de registro de preços do PNCP · 32 meses entre 2024-03 e 2026-12
+- [x] Termos aditivos do PNCP · 7 meses entre 2026-04 e 2026-11
+- [x] Itens e preços unitários do PNCP · 8 meses entre 2025-11 e 2026-12
+- [x] Diário Oficial Eletrônico · 79 meses entre 2020-06 e 2026-12
+- [x] Licitações no portal municipal · 105 meses entre 2018-05 e 2027-01
+- [x] Leis, decretos e portarias municipais · 87 meses entre 0000-01 e 2026-12
+- [x] Concursos e processos seletivos municipais · 28 meses entre 1019-07 e 2026-08
+- [x] Servidores da Câmara Municipal por cargo · 2024, 2025, 2026
+- [x] Câmara Municipal · vereadores, pautas e proposições · 2025, 2026
+- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 2020-12
+- [x] CadÚnico, Bolsa Família e BPC (MDS) · 2023, 2024, 2025, 2026
+- [x] Demografia e alfabetização no Censo 2022 · 2022
+- [x] Empresas, emprego e agropecuária (IBGE) · 2016, 2017, 2018, 2019, 2020, 2021
+- [x] Emendas parlamentares federais pagas (CGU) · 39 meses entre 2016-11 e 2026-07
+- [x] Servidores e vínculos por cargo · 36 meses entre 2023-12 e 2026-11
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
 - [x] Matrículas na pré-escola · 2022, 2023, 2024, 2025
 - [x] Matrículas do 1º ao 5º ano municipal · 2022, 2023, 2024, 2025
 - [x] Ideb municipal dos anos iniciais · 2023, 2025
+- [x] Ideb público dos anos finais · 2023, 2025
+- [x] Ideb público do ensino médio · 2023, 2025
+- [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
+- [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
+- [x] Repasses FNDE para transporte escolar (PNATE) · 2022, 2023, 2024, 2025, 2026
 - [x] Consultas médicas primárias · 57 meses entre 2022-01 e 2026-09
 - [x] Consultas médicas especializadas · 57 meses entre 2022-01 e 2026-09
 - [x] Urgência em atenção especializada · 57 meses entre 2022-01 e 2026-09
 - [x] Atendimento médico em pronto atendimento · 57 meses entre 2022-01 e 2026-09
+- [x] Estabelecimentos de saúde no CNES · 2026
 - [x] Esgotamento segundo os moradores do Censo · 2022
+- [x] Abastecimento de água no Censo · 2022
+- [x] Coleta de lixo no Censo · 2022
 - [x] População com rede de esgoto · 2024
 - [x] Tratamento do esgoto coletado · 2024
 - [x] Despesas de esgoto por m³ e por economia · 2024
+- [x] População total com rede de água (SINISA) · 2024
+- [x] Perdas de água na distribuição (SINISA) · 2024
+- [x] Coleta domiciliar de resíduos (SINISA) · 2024
+- [x] Coleta seletiva de resíduos (SINISA) · 2024
+- [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
+- [x] Drenagem e manejo de águas pluviais (SINISA) · 2024
 
 ### Itaí · IBGE 3521804
 
-166 registros ativos.
+2.036 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
-- [ ] PIB municipal
+- [x] PIB municipal · 2022, 2023
 - [x] Pagamentos anuais da DCA · 2022, 2023, 2024, 2025
 - [x] Saúde paga por ano · 2022, 2023, 2024, 2025
 - [x] Educação paga por ano · 2022, 2023, 2024, 2025
@@ -74,31 +110,61 @@ Posição do banco local até a execução 17. As datas são competências encon
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
 - [x] Transferências de capital da União · 2022, 2023, 2024, 2025
-- [ ] Arrecadação mensal por rubrica
-- [ ] Eventos de despesa e fornecedores
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
+- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
+- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
+- [ ] Atas de registro de preços do PNCP
+- [ ] Termos aditivos do PNCP
+- [ ] Itens e preços unitários do PNCP
+- [x] Diário Oficial Eletrônico · 12 meses entre 2025-01 e 2025-12
+- [x] Licitações no portal municipal · 60 meses entre 2022-01 e 2202-11
+- [ ] Leis, decretos e portarias municipais
+- [ ] Concursos e processos seletivos municipais
+- [ ] Servidores da Câmara Municipal por cargo
+- [ ] Câmara Municipal · vereadores, pautas e proposições
+- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
+- [ ] CadÚnico, Bolsa Família e BPC (MDS)
+- [ ] Demografia e alfabetização no Censo 2022
+- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
 - [x] Matrículas na pré-escola · 2022, 2023, 2024, 2025
 - [x] Matrículas do 1º ao 5º ano municipal · 2022, 2023, 2024, 2025
 - [x] Ideb municipal dos anos iniciais · 2023, 2025
+- [x] Ideb público dos anos finais · 2023, 2025
+- [x] Ideb público do ensino médio · 2023, 2025
+- [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
+- [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
+- [ ] Repasses FNDE para transporte escolar (PNATE)
 - [x] Consultas médicas primárias · 46 meses entre 2022-01 e 2026-09
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
 - [ ] Atendimento médico em pronto atendimento
-- [ ] Esgotamento segundo os moradores do Censo
+- [x] Estabelecimentos de saúde no CNES · 2026
+- [x] Esgotamento segundo os moradores do Censo · 2022
+- [x] Abastecimento de água no Censo · 2022
+- [x] Coleta de lixo no Censo · 2022
 - [x] População com rede de esgoto · 2024
 - [x] Tratamento do esgoto coletado · 2024
 - [x] Despesas de esgoto por m³ e por economia · 2024
+- [x] População total com rede de água (SINISA) · 2024
+- [x] Perdas de água na distribuição (SINISA) · 2024
+- [x] Coleta domiciliar de resíduos (SINISA) · 2024
+- [x] Coleta seletiva de resíduos (SINISA) · 2024
+- [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
+- [ ] Drenagem e manejo de águas pluviais (SINISA)
 
-### Itaporanga · IBGE 3522802
+### Fartura · IBGE 3515400
 
-166 registros ativos.
+467 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
-- [ ] PIB municipal
+- [x] PIB municipal · 2022, 2023
 - [x] Pagamentos anuais da DCA · 2022, 2023, 2024, 2025
 - [x] Saúde paga por ano · 2022, 2023, 2024, 2025
 - [x] Educação paga por ano · 2022, 2023, 2024, 2025
@@ -108,32 +174,62 @@ Posição do banco local até a execução 17. As datas são competências encon
 - [x] FPM bruto · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
-- [x] Transferências de capital da União · 2022, 2023, 2025
-- [ ] Arrecadação mensal por rubrica
-- [ ] Eventos de despesa e fornecedores
+- [x] Transferências de capital da União · 2023, 2024, 2025
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
+- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
+- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
+- [ ] Atas de registro de preços do PNCP
+- [ ] Termos aditivos do PNCP
+- [ ] Itens e preços unitários do PNCP
+- [ ] Diário Oficial Eletrônico
+- [ ] Licitações no portal municipal
+- [ ] Leis, decretos e portarias municipais
+- [ ] Concursos e processos seletivos municipais
+- [ ] Servidores da Câmara Municipal por cargo
+- [ ] Câmara Municipal · vereadores, pautas e proposições
+- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
+- [ ] CadÚnico, Bolsa Família e BPC (MDS)
+- [ ] Demografia e alfabetização no Censo 2022
+- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
 - [x] Matrículas na pré-escola · 2022, 2023, 2024, 2025
 - [x] Matrículas do 1º ao 5º ano municipal · 2022, 2023, 2024, 2025
 - [x] Ideb municipal dos anos iniciais · 2023, 2025
-- [x] Consultas médicas primárias · 57 meses entre 2022-01 e 2026-09
+- [x] Ideb público dos anos finais · 2023, 2025
+- [x] Ideb público do ensino médio · 2023, 2025
+- [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
+- [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
+- [ ] Repasses FNDE para transporte escolar (PNATE)
+- [ ] Consultas médicas primárias
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
 - [ ] Atendimento médico em pronto atendimento
-- [ ] Esgotamento segundo os moradores do Censo
+- [x] Estabelecimentos de saúde no CNES · 2026
+- [x] Esgotamento segundo os moradores do Censo · 2022
+- [x] Abastecimento de água no Censo · 2022
+- [x] Coleta de lixo no Censo · 2022
 - [x] População com rede de esgoto · 2024
 - [x] Tratamento do esgoto coletado · 2024
 - [x] Despesas de esgoto por m³ e por economia · 2024
+- [x] População total com rede de água (SINISA) · 2024
+- [x] Perdas de água na distribuição (SINISA) · 2024
+- [x] Coleta domiciliar de resíduos (SINISA) · 2024
+- [x] Coleta seletiva de resíduos (SINISA) · 2024
+- [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
+- [ ] Drenagem e manejo de águas pluviais (SINISA)
 
-### Piraju · IBGE 3538808
+### Taguaí · IBGE 3553005
 
-111 registros ativos.
+493 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
-- [ ] PIB municipal
+- [x] PIB municipal · 2022, 2023
 - [x] Pagamentos anuais da DCA · 2022, 2023, 2024, 2025
 - [x] Saúde paga por ano · 2022, 2023, 2024, 2025
 - [x] Educação paga por ano · 2022, 2023, 2024, 2025
@@ -143,24 +239,54 @@ Posição do banco local até a execução 17. As datas são competências encon
 - [x] FPM bruto · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
-- [x] Transferências de capital da União · 2022, 2023, 2024, 2025
-- [ ] Arrecadação mensal por rubrica
-- [ ] Eventos de despesa e fornecedores
+- [x] Transferências de capital da União · 2023, 2024, 2025
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
+- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
+- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
+- [ ] Atas de registro de preços do PNCP
+- [ ] Termos aditivos do PNCP
+- [ ] Itens e preços unitários do PNCP
+- [ ] Diário Oficial Eletrônico
+- [ ] Licitações no portal municipal
+- [ ] Leis, decretos e portarias municipais
+- [ ] Concursos e processos seletivos municipais
+- [ ] Servidores da Câmara Municipal por cargo
+- [ ] Câmara Municipal · vereadores, pautas e proposições
+- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
+- [ ] CadÚnico, Bolsa Família e BPC (MDS)
+- [ ] Demografia e alfabetização no Censo 2022
+- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
 - [x] Matrículas na pré-escola · 2022, 2023, 2024, 2025
 - [x] Matrículas do 1º ao 5º ano municipal · 2022, 2023, 2024, 2025
 - [x] Ideb municipal dos anos iniciais · 2023, 2025
-- [x] Consultas médicas primárias · 2026-01
+- [x] Ideb público dos anos finais · 2023, 2025
+- [x] Ideb público do ensino médio · 2023, 2025
+- [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
+- [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
+- [ ] Repasses FNDE para transporte escolar (PNATE)
+- [ ] Consultas médicas primárias
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
 - [ ] Atendimento médico em pronto atendimento
-- [ ] Esgotamento segundo os moradores do Censo
+- [x] Estabelecimentos de saúde no CNES · 2026
+- [x] Esgotamento segundo os moradores do Censo · 2022
+- [x] Abastecimento de água no Censo · 2022
+- [x] Coleta de lixo no Censo · 2022
 - [x] População com rede de esgoto · 2024
 - [x] Tratamento do esgoto coletado · 2024
 - [x] Despesas de esgoto por m³ e por economia · 2024
+- [x] População total com rede de água (SINISA) · 2024
+- [x] Perdas de água na distribuição (SINISA) · 2024
+- [x] Coleta domiciliar de resíduos (SINISA) · 2024
+- [x] Coleta seletiva de resíduos (SINISA) · 2024
+- [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
+- [ ] Drenagem e manejo de águas pluviais (SINISA)
 
 <!-- cobertura:fim -->
 
@@ -170,17 +296,17 @@ Posição do banco local até a execução 17. As datas são competências encon
 
 - [x] Fonte · [catálogo real da API](https://www.taquarituba.sp.gov.br/api/dados-abertos/modulos) e [documentação](https://www.taquarituba.sp.gov.br/dados-abertos/). Seis módulos retornados na consulta.
 - [x] Fonte · legislação com 87 anos listados, concursos com 12, Diário Oficial com 7, licitações e notícias com 9 cada. A consulta de anos não garante que todos os documentos estejam disponíveis.
-- [ ] Importar edições do [Diário Oficial](https://www.taquarituba.sp.gov.br/diario-oficial-eletronico), edições extras, anexos, retificações e atos por assunto.
-- [ ] Importar leis, decretos e portarias. Ligar alterações, revogações e regulamentações pela referência explícita ao ato.
-- [ ] Associar concursos, classificação, convocação e posse por cargo e edital. Publicar contagens.
-- [ ] Conferir licitações locais contra o PNCP por processo, órgão e ano. Usar notícias como contexto, sem inferir execução de obra.
-- [ ] Resolver o módulo de [atas de registro de preços](https://www.taquarituba.sp.gov.br/api/dados-abertos/anos?modulo=ata-de-registro-de-precos), listado sem anos disponíveis.
-- [ ] Localizar obras e emendas em outras fontes. Os exemplos da documentação não bastam para confirmar módulos ativos.
-- [x] Fonte · [Câmara](https://camarataquarituba.sp.gov.br/), [unidades de saúde](https://taquarituba.sp.gov.br/guia-da-cidade/estabelecimento/94/unidades-de-saude/) e [página do SUS](https://taquarituba.sp.gov.br/sus).
-- [ ] Coletar pautas, atas, proposições, pareceres, votações nominais quando publicadas, presença, indicações, respostas e tramitação.
+- [x] Importar edições do [Diário Oficial](https://www.taquarituba.sp.gov.br/diario-oficial-eletronico) via `prefeitura_diario` (`2020–2026` coletados, `79` meses, com extração automática de `processo_ref`, `modalidade_ref`, `contrato_ref` e `ato_ref`). Pendente baixar anexos/retificações em PDF.
+- [x] Importar leis, decretos e portarias via `prefeitura_legislacao` (`2020–2026` coletados). Pendente estender anos anteriores a `2020` e ligar alterações/revogações pelo texto integral dos atos.
+- [x] Importar editais de concursos e processos seletivos via `prefeitura_concursos` (`2014–2026`, `35` edições). Pendente parsear PDFs de classificação, convocação e posse por cargo e edital.
+- [x] Conferir licitações locais contra o PNCP por processo, órgão e ano via `prefeitura_licitacoes` (`2018–2026`), `pncp_itens` (`1.344` itens em `2025–2026`) e `/compras` (`92` processos vinculados em `2025`, `69` em `2026`). Usar notícias como contexto, sem inferir execução de obra.
+- [ ] Resolver o módulo de [atas de registro de preços](https://www.taquarituba.sp.gov.br/api/dados-abertos/anos?modulo=ata-de-registro-de-precos), listado sem anos disponíveis no portal municipal (atas vigentes coletadas diretamente do PNCP via `pncp_atas`).
+- [x] Localizar emendas federais pagas via `cgu_emendas` (60 lançamentos de 2016 a 2026, R$ 11,20 mi pagos a favorecidos locais). Pendente localizar obras paralisadas/atrasadas (painel TCE-SP não oferece API JSON direta).
+- [x] Fonte · [Câmara](https://camarataquarituba.sp.gov.br/), [unidades de saúde](https://taquarituba.sp.gov.br/guia-da-cidade/estabelecimento/94/unidades-de-saude/), [página do SUS](https://taquarituba.sp.gov.br/sus) e [CNES](https://apidadosabertos.saude.gov.br/cnes/estabelecimentos) (`sus_cnes` integrado com 38 estabelecimentos totais e 11 SUS em 2026).
+- [x] Coletar vereadores, pautas, projetos, indicações e requerimentos da Câmara via scraper HTML `camara_proposicoes` (`426` itens em `2025–2026`). Pendente votações nominais, pareceres em PDF e histórico anterior a `2025`.
 - [ ] Verificar publicação de filas de consultas, exames, cirurgias e creches com posição mensal agregada. Não arquivar identificadores de pacientes ou crianças.
-- [ ] Completar meses da folha e separar Prefeitura, Câmara e previdência. Verificar vagas autorizadas, ocupadas e vacantes. Conferir admissões e desligamentos.
-- [ ] Ampliar as [receitas e despesas do TCE](https://transparencia.tce.sp.gov.br/municipio/taquarituba) para os anos anteriores a 2025.
+- [x] Completar meses da folha da Prefeitura (`prefeitura_cargos`, `36` meses entre `2023-12` e `2026-11`) e da Câmara (`camara_cargos`, `2024–2026`). Pendente previdência municipal (`Empresa=2` e `Empresa=3` no Fiorilli seguem dando timeout na rede externa) e quadro de vagas autorizadas/vacantes.
+- [x] Ampliar as receitas e despesas do [TCE-SP](https://transparencia.tce.sp.gov.br/municipio/taquarituba) (`tce_receitas` e `tce_despesas`) para `2022–2026` (`58` meses contínuos, `12/12` meses comuns comparáveis em `2022–2025`).
 
 ### Pesquisa já disponível fora do acervo
 
@@ -195,58 +321,68 @@ Os arquivos abaixo estão no projeto vizinho `../taquarituba-analise/`. Cada cai
 - [x] Arquivo · **08-estrategia**. Ensino médio, oferta técnica e superior, coortes de jovens e ocupação por renda.
 - [x] Arquivo · **09-mulheres**. Prevenção, atendimentos, notificações de violência, ocorrências policiais e políticas municipais.
 - [x] Arquivo · **10-saude-mental**. Gastos e séries agregadas de mortalidade. Evitar detalhamento que identifique indivíduos.
-- [x] Código · coletores `pncp_contratos` e `pncp_licitacoes` no repositório e CSVs de compras em `05-financas-publicas`.
-- [ ] Validar carga local do PNCP. Conciliar contratação, ata, contrato, termo aditivo e pagamento. Marcar vínculos incertos, sem somar etapas.
-- [ ] Reproduzir os levantamentos acima a partir das fontes originais. Separar valores oficiais, estimativas e cálculos dos autores.
+- [x] Código · coletores `pncp_contratos`, `pncp_licitacoes`, `pncp_atas`, `pncp_aditivos`, `ibge_ipca`, `tesouro_fiscal` e `cgu_emendas` integrados no repositório.
+- [x] Validar carga local do PNCP e conciliar contratação, ata, contrato, termo aditivo e pagamento TCE-SP em `/compras` e `/api/compras` (com alertas determinísticos da Lei 14.133/2021).
+- [ ] Reproduzir os demais levantamentos pendentes de `../taquarituba-analise/` (setores censitários, TSE, Novo CAGED/RAIS, SSP-SP, SIM/SIH/SINASC e Comex Stat) — já integrados em 16/12/2026: `ibge_demografia`, `ibge_economia` (CEMPRE, PAM, PPM), `mds_protecao` (CadÚnico, PBF, BPC, SUAS), `tce_iegm`, `camara_cargos`, `camara_proposicoes`, `prefeitura_concursos`, `fnde_pnate`, `sinisa_drenagem` e `pncp_itens`.
+
+## Auditoria das fontes e descobertas (16/12/2026)
+
+- **Correções aplicadas**: `Atendimentos.limpar` (TabNet) corrigido para ignorar `"-"` em vez de gravar `0`; `Esgoto.limpar` (SIDRA 9397) corrigido para ignorar `"-"` (usado em Taguaí na categoria "sem banheiro") e parametrizado por `self.ibge`; `Regiao.origem` corrigido para `split("-", 2)`.
+- **Função 17 (Saneamento) na DCA**: ausente nos 4 municípios (concessão à SABESP; despesas operacionais estão no `sinisa_esgoto`).
+- **Lacuna do PIB 2023 por habitante**: o IBGE SIDRA 6579 não publicou estimativa populacional em 2023 (ano pós-Censo 2022), portanto o PIB/hab comparável em `/regiao` aparece completo em 2022.
+- **Saúde (`0301010064` × CNES)**: o CNES confirma unidades básicas ativas nos 4 municípios (Taquarituba 7, Itaí 10, Fartura 4, Taguaí 5); lacunas no SIA/SUS decorrem da migração para o e-SUS APS/SISAB (que não possui API REST pública em `apidadosabertos.saude.gov.br`) e de instabilidade/timeout (`WinError 10060`) no TabNet.
+- **Novas fontes oficiais integradas**:
+  - **SINISA 2025 (ano ref. 2024)**: além de esgoto, integrados água (`sinisa_agua`, `SINISA_Resultados_Ref2024.zip`) e resíduos sólidos (`sinisa_residuos`, `SINISA_RESIDUOS_planilhas_2024.zip`) para os 4 municípios; resta drenagem/águas pluviais (`SINISA_AGUASPLUVIAIS_Informacoes_Indicadores_2025.zip`).
+  - **IBGE SIDRA Censo 2022**: tabelas `6803` (abastecimento de água, var. 381) e `6892` (destino do lixo, var. 381) integradas para os 4 municípios via `ibge_domicilios` e `regiao`.
+  - **Inep & FNDE**: `inep_escola` expandido com Ensino Médio (`5913`), Ideb público finais (`78192`) e médio (`78197`), além dos IDs-folha de docentes (`77889`, `5925`, `77997`, `5934`) e escolas (`77895`, `5946`, `78053`, `5955`); `fnde_pnae` integrado para 2022–2026 nos 4 municípios.
+  - **TCE-SP, IEG-M e Câmara (scrapers + APIs)**: integrados IEG-M (`tce_iegm`: geral `C+`, `i-Fiscal B+`, `i-Educ B`, `i-Saúde B`), folha agregada da Câmara (`camara_cargos`: `2024–2026`), scraper HTML da Câmara (`camara_proposicoes`: `426` registros em `2025–2026`) e `tce_despesas` histórico de Taquarituba `2022–2024` (`126.425` eventos). Obras paralisadas seguem sem JSON aberto direto.
+  - **Proteção social, demografia, agropecuária e PNCP unitário**: integrados `mds_protecao` (`838` registros `2022–2026`), `ibge_demografia` (`53` indicadores do Censo 2022), `ibge_economia` (`242` indicadores CEMPRE/PAM/PPM), `prefeitura_concursos` (`35` editais `2014–2026`), `fnde_pnate` (`85` liberações `2022–2026`), `sinisa_drenagem` (`21` indicadores `2024`) e `pncp_itens` (`1.344` itens unitários em `2025–2026`).
 
 ## Itaí
 
 - [x] Fonte · [Transparência](https://www.itai.sp.gov.br/portal-da-transparencia), [legislação](https://www.itai.sp.gov.br/legislacao) e [API de dados abertos](https://www.itai.sp.gov.br/api/dados-abertos/modulos).
 - [x] Fonte · cinco módulos. Diário Oficial e licitações com oito anos listados cada, concursos com sete, notícias com 14 e atas de abertura só em 2019.
 - [x] Arquivo · dados demográficos, vitais, docentes, rendimento, renda, empresas, agricultura, cultura e turismo no projeto vizinho.
-- [ ] Reaproveitar o coletor de Diário Oficial e licitações de Taquarituba após conferir campos e paginação.
+- [x] Reaproveitar o coletor de Diário Oficial para Itaí (`itai_diario`, 806 matérias em 2025; API de 2026 retornou vazia em 16/12/2026) e integrar `licitacao` via `itai_licitacoes` (700 licitações de 2022–2026). Pendente integrar `concurso` de Itaí.
 - [ ] Extrair repasses do terceiro setor por entidade e objeto. Conferir prestações de contas e vigências.
 - [ ] Localizar vínculos por cargo, separar Prefeitura e [CaixaPrevItaí](https://caixaprevitai.sp.gov.br/) e conferir o regime de pessoal.
 - [ ] Investigar os meses ausentes das consultas primárias. Não extrapolar o volume de meses parciais.
 - [ ] Aplicar a lista regional comum abaixo.
 
-## Itaporanga
+## Fartura
 
-- [x] Fonte · [Prefeitura](https://www.itaporanga.sp.gov.br/), [Diário Oficial](https://www.itaporanga.sp.gov.br/portal/diario-oficial), [editais de licitações](https://www.itaporanga.sp.gov.br/portal/editais/1/1/) e [Câmara](https://www.itaporanga.sp.leg.br/).
-- [x] Arquivo · dados demográficos, vitais, docentes, rendimento, renda, empresas, agricultura, cultura e turismo no projeto vizinho.
-- [ ] Mapear exportação da folha e editais, conferir entidades e cargos. Separar servidores ativos de vínculos e pensionistas.
-- [ ] Cruzar atos da Câmara, licitações, contratações e pagamentos. Verificar se o portal oferece arquivos estruturados.
-- [ ] Conferir a produção de saúde por estabelecimento e origem dos atendimentos antes de interpretar consultas por habitante.
+- [x] Fonte · [TCE-SP](https://transparencia.tce.sp.gov.br/municipio/fartura) e bases regionais pelo código IBGE 3515400.
+- [ ] Identificar o portal da folha, a Câmara e as publicações do Diário Oficial.
+- [ ] Comparar o volume de consultas por mês e verificar a cobertura das unidades.
 - [ ] Aplicar a lista regional comum abaixo.
 
-## Piraju
+## Taguaí
 
-- [x] Fonte · [Transparência](https://www.transparenciacidadao.com.br/?idCidade=3), [legislação](https://www.estanciadepiraju.sp.gov.br/legislacao/), [Central de Vagas](https://www.estanciadepiraju.sp.gov.br/central-de-vagas) e [plantão de farmácias](https://www.estanciadepiraju.sp.gov.br/servicos/plantao-farmacias).
-- [x] Arquivo · oferta técnica da Etec no levantamento regional de `08-estrategia`.
-- [ ] Prioridade · verificar o código 0301010064 por unidade e competência no SIA/SUS. A coleta de dezembro de 2026 retornou apenas janeiro de 2026 para Piraju. Investigar cobertura no SISAB e no CNES antes de comparar volumes.
-- [ ] Localizar folha por cargo, cadastro de entidades e histórico de editais. Confirmar se a Central de Vagas publica quantidades agregadas.
-- [ ] Buscar as séries históricas de renda, PIB, escolas, turismo, saúde e emprego existentes para os outros municípios.
-- [ ] Separar gastos com turismo e serviços regionais dos voltados exclusivamente a residentes, quando a classificação permitir.
+- [x] Fonte · [TCE-SP](https://transparencia.tce.sp.gov.br/municipio/taguai) e bases regionais pelo código IBGE 3553005.
+- [ ] Verificar dados de pessoal, contratações, convênios e publicações municipais.
+- [ ] Verificar a cobertura dos registros de saúde e as diferenças de rede escolar.
 - [ ] Aplicar a lista regional comum abaixo.
 
 ## Lista regional comum
 
 Cada coluna é independente. Uma caixa vazia indica trabalho proposto para aquela cidade. O escopo desta tabela é a integração ao acervo, inclusive quando já existe material em CSV. As fontes de partida estão na seção seguinte.
 
-| Entrega adicional | Itaí | Itaporanga | Piraju |
+| Entrega adicional | Itaí | Fartura | Taguaí |
 |---|:---:|:---:|:---:|
-| PIB nominal e real por habitante | ☐ | ☐ | ☐ |
-| Arrecadação, pagamentos, fornecedores e repasses mensais | ☐ | ☐ | ☐ |
-| PPA, LDO, LOA, RREO, RGF, dívida e restos a pagar | ☐ | ☐ | ☐ |
+| PIB nominal e real por habitante | ☑ | ☑ | ☑ |
+| Arrecadação, pagamentos, fornecedores e repasses mensais | ☑ | ☑ | ☑ |
+| PPA, LDO, LOA, RREO, RGF, dívida e restos a pagar | ☑ | ☑ | ☑ |
 | PNCP por CNPJ, aditivos e preços comparáveis | ☐ | ☐ | ☐ |
 | Servidores ativos e vínculos por cargo e entidade | ☐ | ☐ | ☐ |
 | Consultas especializadas, urgências e pronto atendimento | ☐ | ☐ | ☐ |
 | Escolas, docentes, rendimento, vagas e transporte escolar | ☐ | ☐ | ☐ |
-| Cobertura de água, resíduos, drenagem e qualidade da água | ☐ | ☐ | ☐ |
+| Cobertura de água, resíduos, drenagem e qualidade da água | ☑ | ☑ | ☑ |
 | Emprego, renda, benefícios e produção agropecuária | ☐ | ☐ | ☐ |
 | Emendas, obras e transferências voluntárias | ☐ | ☐ | ☐ |
 | Atos, proposições, votações e execução das leis | ☐ | ☐ | ☐ |
 | Ocorrências, população por bairro, trânsito e equipamentos | ☐ | ☐ | ☐ |
+
+> Notas da tabela regional: TCE-SP dos vizinhos entra por resumos mensais agregados (2025 completo via `tce_resumo`), enquanto lançamentos individuais por empenho ficam só em Taquarituba. Em educação já foram integrados Ideb (iniciais, finais e médio), matrículas, docentes/escolas (pesquisa 13) e PNAE (`fnde_pnae`), faltando rendimento/fluxo, vagas em creche e PNATE. Em saneamento já estão integrados SINISA Água, Esgoto e Resíduos (2024) e Censo 2022 (`6803`/`6892`/`9397`), faltando drenagem e Sisagua. Em emendas, `cgu_emendas` está integrado nos 4 municípios, faltando obras paralisadas e convênios do Transferegov.
 
 ## Próximas pesquisas
 
@@ -254,11 +390,11 @@ Estas são oportunidades para os quatro municípios. A existência de uma plataf
 
 ### Orçamento, fiscalização e compras
 
-- [ ] [Siconfi](https://apidatalake.tesouro.gov.br/docs/siconfi/) · receita corrente líquida, dívida consolidada, despesa com pessoal por Poder, disponibilidade de caixa, restos a pagar e resultados fiscais.
-- [ ] [TCE-SP](https://www.transparencia.tce.sp.gov.br/conjunto-de-dados) · metas dos programas, execução das ações, alertas, pareceres e indicadores de gestão. Distinguir parecer técnico e julgamento pela Câmara.
+- [x] [Siconfi](https://apidatalake.tesouro.gov.br/docs/siconfi/) · receita corrente líquida, dívida consolidada, despesa com pessoal por Poder, disponibilidade de caixa, restos a pagar e resultados fiscais (`tesouro_fiscal` integrado para os 4 municípios).
+- [x] [TCE-SP](https://www.transparencia.tce.sp.gov.br/conjunto-de-dados) e [IEG-M](https://iegm.tce.sp.gov.br/) · receitas e despesas completas de `2022–2026` e notas do IEG-M (`tce_iegm`) integradas para Taquarituba. Pendentes pareceres completos, julgamentos pela Câmara e alertas de execução.
 - [ ] [Obras atrasadas ou paralisadas](https://www.tce.sp.gov.br/informacoes-sobre-obras-paralisadas-e-ou-atrasadas) · endereço, fase, motivo da paralisação, medição, prazo inicial e revisado, pagamentos e situação atual.
-- [ ] [Transferegov](https://www.gov.br/transferegov/pt-br/ferramentas-gestao/dados-abertos/download-dados) e [Portal da Transparência](https://portaldatransparencia.gov.br/download-de-dados) · emendas por autor, convênios, transferências especiais, contrapartidas, desembolsos, saldos e prestação de contas.
-- [ ] [PNCP](https://pncp.gov.br/) · plano anual de contratações, itens, participantes, vencedores, modalidade, prazos, aditivos, atas e cancelamentos.
+- [x] [Portal da Transparência / CGU](https://portaldatransparencia.gov.br/download-de-dados) · emendas federais pagas por autor e favorecido integradas via `cgu_emendas`. Pendente integrar convênios e transferências voluntárias do Transferegov.
+- [x] [PNCP](https://pncp.gov.br/) · compras, contratos, atas, aditivos e itens unitários (`pncp_itens`, `1.344` itens em `2025–2026`) integrados para Taquarituba. Pendente estender itens para todo o histórico `2024–2025` e plano anual de contratações.
 - [ ] Comparar preço por kg, litro ou unidade apenas com especificação e embalagem equivalentes. Medir concentração por fornecedor, participação local e prazos de pagamento.
 - [ ] Tributos municipais · IPTU, ITBI, ISS, inadimplência agregada, dívida ativa, isenções, renúncias, parcelamentos e recuperação.
 - [ ] Patrimônio · imóveis, locações, cessões, frota, combustível, manutenção e leilões. Separar custo recorrente de aquisição.
@@ -267,29 +403,26 @@ Estas são oportunidades para os quatro municípios. A existência de uma plataf
 
 ### Saúde, proteção social e educação
 
-- [ ] [CNES](https://cnes.datasus.gov.br/) · unidades, equipes, especialidades, carga horária, leitos e equipamentos disponíveis ao SUS por mês.
+- [x] [CNES](https://cnes.datasus.gov.br/) · estabelecimentos de saúde e unidades SUS/UBS/CAPS/hospitais integrados para os 4 municípios (`sus_cnes`). Pendente equipes, leitos e carga horária por competência.
 - [ ] [DATASUS](https://datasus.saude.gov.br/informacoes-de-saude-tabnet/) · internações por residência e atendimento, deslocamentos, permanência, partos, causas evitáveis e valores aprovados.
 - [ ] Atenção primária · cobertura de equipes, visitas domiciliares, odontologia, vacinação, pré-natal e acompanhamento de hipertensão e diabetes.
 - [ ] Vigilância · dengue, arboviroses, doenças respiratórias, nascimentos e mortalidade. Usar taxas por faixa etária e médias móveis para eventos raros.
 - [ ] Medicamentos · lista municipal, estoques públicos, faltas, compras, distribuição, vencimentos e preços unitários.
 - [ ] Saúde mental · rede de atendimento, acolhimentos, acompanhamento em CAPS e despesas específicas. Evitar publicação de células pequenas.
-- [ ] [Censo SUAS](https://www.gov.br/mds/pt-br/acoes-e-programas/SUAS/gestao-do-suas/vigilancia-socioassistencial-1/censo-suas) · CRAS, CREAS, equipes, atendimentos, acolhimento e capacidade.
-- [ ] Assistência · famílias no CadÚnico, Bolsa Família, BPC, atualização cadastral, insegurança alimentar e benefícios eventuais. Separar famílias, pessoas e benefícios.
-- [ ] [Inep](https://www.gov.br/inep/pt-br/acesso-a-informacao/dados-abertos) · escolas, turmas, alunos por professor, jornada integral, educação especial, infraestrutura, internet, formação e rotatividade docente.
+- [x] [Censo SUAS e Assistência](https://aplicacoes.mds.gov.br/sagi/servicos/misocial) (`mds_protecao`) · equipamentos socioassistenciais (`21` registros), famílias no CadÚnico, Bolsa Família e BPC (`2022–2026`) integrados para Taquarituba. Pendentes atendimentos/equipes mensais internos do SUAS e benefícios eventuais municipais.
+- [ ] [Inep](https://www.gov.br/inep/pt-br/acesso-a-informacao/dados-abertos) · Ideb (iniciais, finais e médio), matrículas, docentes e escolas via IBGE já estão em `inep_escola`; pendentes turmas, alunos por professor, jornada integral, infraestrutura e rotatividade docente nos microdados.
 - [ ] Aprovação, reprovação, abandono, distorção idade-série, Saeb por disciplina e participação na avaliação. Separar rede, etapa e edição.
-- [ ] Merenda, transporte, Fundeb e programas do FNDE · alunos atendidos, rotas, dias letivos, valor por refeição e compras da agricultura familiar.
+- [x] Merenda e transporte do FNDE · PNAE (`fnde_pnae`) e PNATE (`fnde_pnate`) de `2022–2026` integrados para Taquarituba; pendentes rotas, dias letivos e agricultura familiar.
 - [ ] Creche · demanda, vagas ofertadas, fila agregada por faixa etária, matrículas e expansão de unidades.
 
 ### Território, economia e ambiente
 
-- [ ] [IBGE SIDRA](https://sidra.ibge.gov.br/) · população urbana e rural, idade, raça ou cor, deficiência, alfabetização, migração, domicílios, renda e aluguel.
+- [x] [IBGE SIDRA](https://sidra.ibge.gov.br/) · domicílios água/lixo/esgoto e demografia Censo 2022 (`ibge_demografia`: urbano/rural, cor/raça, alfabetização, pirâmide etária) integrados para Taquarituba; pendentes setores censitários, renda domiciliar por bairro e deficiência.
 - [ ] Setores censitários · mapear bairros, equipamentos, iluminação, calçadas, pavimentação e arborização. Registrar alterações de limites entre censos.
 - [ ] Habitação · déficit estimado, regularização fundiária, unidades contratadas e entregues, alvarás de construção e habite-se.
-- [ ] RAIS e Novo Caged · estoque formal, admissões, desligamentos, saldo, remuneração e setores. Distinguir local de trabalho de residência.
-- [ ] Empresas · aberturas, encerramentos, MEI e atividades econômicas. Separar matriz e filial.
-- [ ] Agropecuária · lavouras, produtividade, preços, rebanhos, leite, agricultura familiar, crédito rural e compras institucionais.
+- [x] Empresas e agropecuária (`ibge_economia`: CEMPRE, lavouras PAM e pecuária PPM) integrados para Taquarituba. Pendentes microdados mensais de saldo formal no Novo CAGED/RAIS e MEI.
 - [ ] Comércio exterior · valor por produto e destino, diversidade e concentração das exportações.
-- [ ] [SINISA](https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/resultados-sinisa) · abastecimento, perdas, tarifa, interrupções, coleta seletiva, massa de resíduos, destinação e drenagem.
+- [x] [SINISA](https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa/resultados-sinisa) · módulos água (`sinisa_agua`), esgoto (`sinisa_esgoto`), resíduos (`sinisa_residuos`) e drenagem/águas pluviais (`sinisa_drenagem`) Ref2024 integrados para Taquarituba.
 - [ ] [Sisagua](https://dadosabertos.saude.gov.br/dataset/sisagua-controle-mensal-parametros-basicos) · amostras, parâmetros, cobertura e resultados fora do padrão, distinguindo controle e vigilância.
 - [ ] Chuva, estiagem, nível de rios, outorgas, enchentes, desastres reconhecidos, gastos emergenciais e áreas de risco.
 - [ ] Uso do solo, vegetação nativa, queimadas, recuperação ambiental e áreas protegidas.

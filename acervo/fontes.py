@@ -19,6 +19,36 @@ import urllib.parse
 import urllib.request
 
 from .servicos import Atendimentos, Escola, Servidores, Sinisa, baixar_consultas, limpar_consultas
+from .novas_fontes import (
+    CNESEstabelecimentos,
+    DiarioOficial,
+    DiarioOficialItai,
+    EmendasFederais,
+    FNDEPnae,
+    IBGEDomicilios,
+    IBGEIpca,
+    LegislacaoMunicipal,
+    LicitacoesItai,
+    LicitacoesMunicipais,
+    PNCPAditivos,
+    PNCPAtas,
+    SinisaAgua,
+    SinisaResiduos,
+    TCEResumoRegional,
+    TesouroFiscal,
+)
+from .taquarituba_fontes import (
+    CamaraProposicoes,
+    CamaraServidores,
+    FNDEPnate,
+    IBGEDemografia,
+    IBGEEconomiaAgro,
+    MDSProtecaoSocial,
+    PNCPItens,
+    PrefeituraConcursos,
+    SinisaDrenagem,
+    TCEIegm,
+)
 
 MUNICIPIO_TCE = "taquarituba"
 CNPJ_PREFEITURA = "46634218000107"
@@ -267,6 +297,9 @@ class PNCPContratos(_PNCP):
                 "categoria": limpar_texto((c.get("categoriaProcesso") or {}).get("nome")),
                 "fornecedor_tipo": c.get("tipoPessoa"), "fornecedor_documento": doc,
                 "valor_inicial": c.get("valorInicial"), "valor_global": c.get("valorGlobal"),
+                "valor_acumulado": c.get("valorAcumulado"),
+                "ano_contrato": c.get("anoContrato"), "sequencial_contrato": c.get("sequencialContrato"),
+                "cancelado": c.get("cancelado"),
                 "valor_parcela": c.get("valorParcela"), "numero_parcelas": c.get("numeroParcelas"),
                 "vigencia_inicio": data_iso(c.get("dataVigenciaInicio")),
                 "vigencia_fim": data_iso(c.get("dataVigenciaFim")),
@@ -390,15 +423,43 @@ class ContasAnuais:
     publicador = "Tesouro Nacional · Siconfi"
     periodicidade = "Anual, após encerramento do exercício"
     receitas = {
-        "TotalReceitas": "receita_bruta", "RO1.7.1.0.00.0.0": "uniao_corrente",
-        "RO2.4.1.0.00.0.0": "uniao_capital", "RO1.7.1.1.51.0.0": "fpm",
-        "RO1.7.1.3.00.0.0": "sus", "RO1.7.1.4.00.0.0": "fnde",
+        "TotalReceitas": "receita_bruta",
+        "RO1.0.0.0.00.0.0": "receita_corrente",
+        "RO1.1.0.0.00.0.0": "tributos_proprios",
+        "RO1.1.1.2.50.0.0": "iptu",
+        "RO1.1.1.2.53.0.0": "itbi",
+        "RO1.1.1.4.51.0.0": "iss",
+        "RO1.7.0.0.00.0.0": "transferencias_correntes",
+        "RO1.7.1.0.00.0.0": "uniao_corrente",
+        "RO1.7.1.1.51.0.0": "fpm",
+        "RO1.7.1.3.00.0.0": "sus",
+        "RO1.7.1.4.00.0.0": "fnde",
+        "RO1.7.1.9.57.0.0": "emendas_pix",
+        "RO1.7.2.0.00.0.0": "estado_corrente",
+        "RO1.7.2.1.50.0.0": "icms",
+        "RO1.7.2.1.51.0.0": "ipva",
+        "RO2.0.0.0.00.0.0": "receita_capital",
+        "RO2.1.0.0.00.0.0": "operacoes_credito",
+        "RO2.4.1.0.00.0.0": "uniao_capital",
     }
     despesas = {
-        "TotalDespesas": "pago", "DO3.1.00.00.00.00": "pessoal",
-        "DO3.1.90.11.00.00": "vencimentos", "DO3.1.90.16.00.00": "variaveis",
+        "TotalDespesas": "pago",
+        "DO3.0.00.00.00.00": "despesas_correntes",
+        "DO3.1.00.00.00.00": "pessoal",
+        "DO3.1.90.11.00.00": "vencimentos",
+        "DO3.1.90.16.00.00": "variaveis",
+        "DO3.3.50.00.00.00": "terceiro_setor",
+        "DO4.0.00.00.00.00": "despesas_capital",
+        "DO4.4.00.00.00.00": "investimentos",
+        "DO4.6.00.00.00.00": "amortizacao_divida",
     }
-    funcoes = {"10": "saude", "12": "educacao", "17": "saneamento"}
+    funcoes = {
+        "01": "legislativa", "04": "administracao", "06": "seguranca",
+        "08": "assistencia_social", "09": "previdencia", "10": "saude",
+        "12": "educacao", "13": "cultura", "15": "urbanismo",
+        "17": "saneamento", "18": "gestao_ambiental", "20": "agricultura",
+        "26": "transporte", "27": "desporto_lazer", "28": "encargos_especiais",
+    }
 
     def escopos_padrao(self, hoje, desde=None):
         return [str(a) for a in range(max(2022, desde or 2022), hoje.year)]
@@ -451,6 +512,7 @@ class ContasAnuais:
 
 
 class Esgoto:
+    ibge = "3553807"
     id = "ibge_esgoto"
     nome = "Esgotamento sanitário dos moradores"
     descricao = "Moradores em domicílios particulares permanentes ocupados, por tipo de esgotamento."
@@ -462,7 +524,7 @@ class Esgoto:
 
     def url(self, escopo):
         return ("https://servicodados.ibge.gov.br/api/v3/agregados/9397/periodos/all/"
-                "variaveis/382?localidades=N6[3553807]&classificacao=11558[all]")
+                f"variaveis/382?localidades=N6[{self.ibge}]&classificacao=11558[all]")
 
     def baixar(self, escopo):
         return baixar_url(self.url(escopo))
@@ -476,9 +538,11 @@ class Esgoto:
             classe, = [c for c in r["classificacoes"] if c["id"] == "11558"]
             (codigo, nome), = classe["categoria"].items()
             local, = r["series"]
-            if classe["id"] != "11558" or local["localidade"]["id"] != "3553807":
+            if classe["id"] != "11558" or local["localidade"]["id"] != self.ibge:
                 raise ValueError("Classificação ou localidade inválida")
             for ano, n in local["serie"].items():
+                if n == "-":
+                    continue
                 chave = ano + "-" + codigo
                 if chave in itens or not n.isdecimal() or not re.fullmatch("[0-9]{4}", ano):
                     raise ValueError("Série censitária inválida")
@@ -494,28 +558,43 @@ class Esgoto:
         return sorted(itens.items())
 
 
-VIZINHOS = {"3521804": "Itaí", "3522802": "Itaporanga", "3538808": "Piraju"}
+VIZINHOS = {"3521804": "Itaí", "3515400": "Fartura", "3553005": "Taguaí"}
+
+
+class _CNESRegional(CNESEstabelecimentos):
+    detalhar = False
+
+
+class _FNDEPnaeRegional(FNDEPnae):
+    detalhar = False
+
+
+class _EmendasRegional(EmendasFederais):
+    detalhar = False
 
 
 class Regiao:
     id = "regiao"
     nome = "Municípios vizinhos · indicadores comparáveis"
     descricao = "Dados separados por município, sem inclusão nos totais de Taquarituba."
-    publicador = "IBGE, Inep, Tesouro Nacional, SINISA e DATASUS"
+    publicador = "IBGE, Inep, Tesouro Nacional, SINISA, FNDE, CGU, TCE-SP e DATASUS"
     periodicidade = "Conforme cada série"
     tipos = {"dca": ContasAnuais, "pop": IBGECidade, "escola": Escola,
-             "sinisa": Sinisa}
+             "sinisa": Sinisa, "sinisa_agua": SinisaAgua, "sinisa_residuos": SinisaResiduos,
+             "esgoto": Esgoto, "domicilios": IBGEDomicilios, "fiscal": TesouroFiscal,
+             "cnes": _CNESRegional, "pnae": _FNDEPnaeRegional, "emendas": _EmendasRegional,
+             "tce": TCEResumoRegional}
 
     def escopos_padrao(self, hoje, desde=None):
         escopos = []
         for tipo, classe in self.tipos.items():
-            periodos = (["estimativa", "censo"] if tipo == "pop" else
+            periodos = (["estimativa", "censo", "pib"] if tipo == "pop" else
                         classe().escopos_padrao(hoje, desde))
             escopos.extend(f"{cod}-{tipo}-{p}" for cod in VIZINHOS for p in periodos)
         return escopos + ["consultas"]
 
     def origem(self, escopo):
-        cod, tipo, p = escopo.split("-")
+        cod, tipo, p = escopo.split("-", 2)
         fonte = self.tipos[tipo]()
         fonte.ibge = cod
         fonte.municipio = VIZINHOS[cod]
@@ -542,5 +621,12 @@ class Regiao:
         return itens
 
 
-FONTES = {f.id: f for f in (TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes(), IBGECidade(),
-                              ContasAnuais(), Esgoto(), Atendimentos(), Escola(), Servidores(), Sinisa(), Regiao())}
+FONTES = {f.id: f for f in (
+    TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes(), PNCPAtas(), PNCPAditivos(), PNCPItens(),
+    IBGECidade(), IBGEIpca(), IBGEDemografia(), IBGEEconomiaAgro(), ContasAnuais(), TesouroFiscal(),
+    Esgoto(), IBGEDomicilios(), Atendimentos(), CNESEstabelecimentos(), Escola(), FNDEPnae(), FNDEPnate(),
+    Servidores(), CamaraServidores(), CamaraProposicoes(), PrefeituraConcursos(),
+    Sinisa(), SinisaAgua(), SinisaResiduos(), SinisaDrenagem(),
+    DiarioOficial(), LicitacoesMunicipais(), LegislacaoMunicipal(), DiarioOficialItai(), LicitacoesItai(),
+    EmendasFederais(), TCEIegm(), MDSProtecaoSocial(), Regiao(),
+)}

@@ -15,7 +15,7 @@ import traceback
 
 from . import banco
 from .banco import canonico, sha256
-from .fontes import FONTES, sem_acento
+from .fontes import FONTES, VIZINHOS, sem_acento
 
 # Proteções contra a origem devolver dados incompletos (instabilidade, página faltando)
 LIMITE_REMOCAO = 0.5   # não marca removidos se mais da metade do escopo sumiu de uma vez
@@ -83,6 +83,9 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
         cont[{"novo": "novos", "alterado": "alterados", "reaparecido": "reaparecidos"}[evento[0]]] += 1
 
     ativos = [r for r in existentes.values() if r["escopo"] == escopo and not r["removido"]]
+    # Uma mudança no grupo regional não é uma remoção publicada pelo SUS.
+    if fonte_id == "regiao" and escopo == "consultas":
+        ativos = [r for r in ativos if r["chave"].split("-", 1)[0] in VIZINHOS]
     sumiram = [r for r in ativos if r["chave"] not in vistos]
     if not sumiram:
         return

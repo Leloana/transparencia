@@ -25,7 +25,7 @@ class TestServicos(unittest.TestCase):
                  '"Procedimento";"2025/Jan";"2025/Fev";"Total"\n'
                  '"0301010064 CONSULTA";-;4;4\n"Total";-;4;4')
         itens = Atendimentos().limpar("2025", texto.encode("latin1"))
-        self.assertEqual([v["medida"] for k, v in itens], [0, 4])
+        self.assertEqual([(k, v["medida"]) for k, v in itens], [("2025-02-01-0301010064", 4)])
         for ruim in ("355380", "2025/Jan", ";4;4"):
             with self.assertRaises(ValueError):
                 Atendimentos().limpar("2025", texto.replace(ruim, "9").encode("latin1"))
@@ -76,25 +76,29 @@ class TestServicos(unittest.TestCase):
         from acervo.servidor import html_comparacao
         bruto = ('Procedimento: 0301010064 Qtd.aprovada\n'
                  '"Município";"2025/Jan";"2025/Fev";"Total"\n'
-                 '"352180 ITAI";2;3;5\n"352280 ITAPORANGA";1;2;3\n'
-                 '"353880 PIRAJU";-;1;1\n"Total";3;6;9').encode("latin1")
+                 '"352180 ITAI";2;3;5\n"351540 FARTURA";1;2;3\n'
+                 '"355300 TAGUAI";-;1;1\n"Total";3;6;9').encode("latin1")
         itens = Regiao().limpar("consultas", bruto)
         self.assertEqual(len(itens), 5)
         with self.assertRaises(ValueError):
-            Regiao().limpar("consultas", bruto.replace(b"353880", b"355380"))
+            Regiao().limpar("consultas", bruto.replace(b"355300", b"355380"))
         con = sqlite3.connect(":memory:")
         self.addCleanup(con.close)
         con.executescript("""
-            CREATE TABLE registros(id INTEGER PRIMARY KEY, hash, fonte, escopo, data, removido);
+            CREATE TABLE registros(id INTEGER PRIMARY KEY, hash, fonte, chave, escopo, data, removido);
             CREATE TABLE versoes(hash, dados);
         """)
         def incluir(chave, d, fonte):
             con.execute("INSERT INTO versoes VALUES(?,?)", (chave, json.dumps(d)))
-            con.execute("INSERT INTO registros VALUES(NULL,?,?,?, ?,0)", (chave, fonte, "2025", d["data"]))
+            con.execute("INSERT INTO registros VALUES(NULL,?,?,?, ?,?,0)", (chave, fonte, chave, "2025", d["data"]))
         for chave, d in itens:
             incluir(chave, d, "regiao")
         for i, (_, d) in enumerate(itens[:2]):
             incluir(str(i), {**d, "medida": 10, "municipio_ibge": "3553807"}, "sus_atendimentos")
+        incluir("9999999-sus-2018", {**d, "data": "2018-01-01", "municipio_ibge": "9999999"}, "regiao")
         dados = comparacao(con, "2025")
+        self.assertEqual(dados["anos"], ["2025"])
+        self.assertEqual([c["nome"] for c in dados["municipios"]],
+                         ["Taquarituba", "Itaí", "Fartura", "Taguaí"])
         self.assertEqual([c["indicadores"]["consultas"] for c in dados["municipios"]], [20, 5, 3, None])
         self.assertIn("1 de 2 meses", html_comparacao(dados))
