@@ -24,20 +24,25 @@ Para incluir uma fonte nova, crie uma classe em `acervo/fontes.py` com `escopos_
 - Conferir: `python3 -m acervo.coletar --verificar` ou abrir `/api/auditoria/verificar`. O cron confere todo domingo.
 - Proteção contra falha da origem: se mais da metade de um mês/ano some de uma vez, a remoção não é aplicada e a coleta fica como `alerta`.
 
-## Site e API (porta 8430)
+## Site e API
+
+Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
 
 - Site: `/`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
 - API: `/api`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/auditoria/verificar`
 - Para agentes: `/llms.txt` explica tudo em texto curto.
 
-## Deploy (do Windows, PowerShell)
+## Deploy
+
+O código vive em https://github.com/Leloana/transparencia, e o servidor tem um clone em `~/transparencia`.
+Depois de enviar as mudanças (`git push`), atualize o servidor:
 
 ```powershell
-scp -r C:\Users\mf827\Desktop\GUARDAR\Politica\transparencia leloana@192.168.15.200:~/
-ssh leloana@192.168.15.200 "bash ~/transparencia/instalar.sh"
+ssh leloana@192.168.15.200 "cd ~/transparencia && git pull --ff-only && bash instalar.sh"
 ```
 
-O mesmo par de comandos serve para atualizar o código: os dados em `~/transparencia/dados/` ficam intactos.
+Os dados em `~/transparencia/dados/` ficam fora do Git e não são tocados. Não use `scp` por cima do clone:
+mistura o código com o do Windows e deixa o Git do servidor sujo.
 
 ## No servidor
 
