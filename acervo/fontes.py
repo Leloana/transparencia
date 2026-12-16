@@ -1,0 +1,333 @@
+"""Fontes de dados de transparência de Taquarituba/SP.
+
+Cada fonte sabe:
+  - quais "escopos" baixar por padrão (um mês, um ano...);
+  - baixar um escopo, devolvendo os bytes brutos (guardados para auditoria);
+  - limpar os bytes brutos em uma lista de (chave, dados).
+
+Os dados limpos sempre têm os campos comuns: data (AAAA-MM-DD), valor (float ou None),
+orgao, pessoa (fornecedor/contratado), titulo (resumo de uma linha) e link (origem).
+Para adicionar uma fonte nova, crie uma classe com a mesma interface e registre em FONTES.
+"""
+import datetime as dt
+import json
+import re
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+MUNICIPIO_TCE = "taquarituba"
+CNPJ_PREFEITURA = "46634218000107"
+USER_AGENT = "acervo-transparencia/1.0 (coleta de dados abertos)"
+
+
+# ---------------------------------------------------------------- utilidades
+
+def baixar_url(url, params=None, tentativas=5, timeout=120):
+    """GET com novas tentativas. Devolve bytes, ou None para 204/404."""
+    if params:
+        url = url + "?" + urllib.parse.urlencode(params)
+    ultimo = None
+    for i in range(tentativas):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                if r.status == 204:
+                    return None
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (204, 404):
+                return None
+            ultimo = f"HTTP {e.code} em {url}"
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            ultimo = f"{type(e).__name__}: {e} em {url}"
+        time.sleep(3 * (i + 1))
+    raise RuntimeError(f"falha ao baixar ({ultimo})")
+
+
+def limpar_texto(s):
+    if s is None:
+        return None
+    s = re.sub(r"\s+", " ", str(s)).strip()
+    return s or None
+
+
+def sem_acento(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s or "") if unicodedata.category(c) != "Mn").lower()
+
+
+def valor_br(s):
+    """'1.462,69' -> 1462.69 ; '4920,00' -> 4920.0 ; '-676.081,77' -> -676081.77"""
+    if s in (None, ""):
+        return None
+    if isinstance(s, (int, float)):
+        return float(s)
+    s = str(s).strip().replace(".", "").replace(",", ".")
+    try:
+        return round(float(s), 2)
+    except ValueError:
+        return None
+
+
+def data_br(s):
+    """'26/10/2026' -> '2026-10-26'"""
+    try:
+        return dt.datetime.strptime(s.strip(), "%d/%m/%Y").date().isoformat()
+    except (ValueError, AttributeError):
+        return None
+
+
+def data_iso(s):
+    return s[:10] if s else None
+
+
+def formatar_cnpj(d):
+    d = re.sub(r"\D", "", d or "")
+    if len(d) == 14:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return d or None
+
+
+def mascarar_cpf(d):
+    """Mostra só os 6 dígitos do meio, como o Portal da Transparência federal."""
+    d = re.sub(r"\D", "", d or "")
+    if len(d) == 11:
+        return f"***.{d[3:6]}.{d[6:9]}-**"
+    return None
+
+
+def numerar_repetidas(itens):
+    """Garante chave única: a 2a ocorrência da mesma chave vira 'chave#2' e assim por diante."""
+    vistos, saida = {}, []
+    for chave, dados in itens:
+        n = vistos.get(chave, 0) + 1
+        vistos[chave] = n
+        saida.append((chave if n == 1 else f"{chave}#{n}", dados))
+    return saida
+
+
+MESES = {m: i for i, m in enumerate(
+    ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto",
+     "setembro", "outubro", "novembro", "dezembro"], 1)}
+
+
+# ---------------------------------------------------------------- TCE-SP
+
+class _TCE:
+    """API aberta do TCE-SP: transparencia.tce.sp.gov.br/api/json/<tipo>/<municipio>/<ano>/<mes>"""
+    tipo = ""
+    publicador = "Tribunal de Contas do Estado de São Paulo (TCE-SP)"
+    periodicidade = "mensal, com atraso de cerca de 1 a 2 meses"
+
+    def escopos_padrao(self, hoje, desde=None):
+        anos = range(desde, hoje.year + 1) if desde else ([hoje.year - 1, hoje.year] if hoje.month <= 4 else [hoje.year])
+        return [f"{a}-{m:02d}" for a in anos for m in range(1, 13) if (a, m) <= (hoje.year, hoje.month)]
+
+    def url(self, escopo):
+        ano, mes = escopo.split("-")
+        return f"https://transparencia.tce.sp.gov.br/api/json/{self.tipo}/{MUNICIPIO_TCE}/{ano}/{int(mes)}"
+
+    def baixar(self, escopo):
+        return baixar_url(self.url(escopo)) or b"[]"
+
+    def link(self, escopo):
+        return f"https://transparencia.tce.sp.gov.br/municipio/{MUNICIPIO_TCE}"
+
+
+class TCEDespesas(_TCE):
+    id = "tce_despesas"
+    nome = "Despesas (empenhos, liquidações e pagamentos)"
+    descricao = ("Cada linha é um evento de despesa de um órgão municipal (Prefeitura, Câmara, previdência): "
+                 "empenho, reforço, anulação, liquidação ou pagamento, com fornecedor e valor.")
+    tipo = "despesas"
+
+    def limpar(self, escopo, bruto):
+        itens = []
+        for r in json.loads(bruto.decode("utf-8")):
+            ident = limpar_texto(r.get("id_fornecedor")) or ""
+            partes = [p.strip() for p in ident.split(" - ")]
+            if partes and partes[0] == "CNPJ":
+                tipo_pessoa, doc = "PJ", formatar_cnpj(partes[-1])
+            elif partes and partes[0] == "CPF":
+                tipo_pessoa, doc = "PF", mascarar_cpf(partes[-1])
+            elif "FÍSICA" in ident.upper() or "FISICA" in sem_acento(ident).upper():
+                # O TCE já publica pessoa física com um código, não com o CPF
+                tipo_pessoa, doc = "PF", f"código TCE {partes[-1]}" if partes else None
+            else:
+                tipo_pessoa, doc = None, ident or None
+            orgao = limpar_texto(r.get("orgao"))
+            evento = limpar_texto(r.get("evento"))
+            data = data_br(r.get("dt_emissao_despesa"))
+            valor = valor_br(r.get("vl_despesa"))
+            fornecedor = limpar_texto(r.get("nm_fornecedor"))
+            d = {
+                "data": data, "valor": valor, "orgao": orgao, "pessoa": fornecedor,
+                "titulo": f"{evento} · empenho {r.get('nr_empenho')} · {fornecedor or 'sem fornecedor'}",
+                "evento": evento, "empenho": limpar_texto(r.get("nr_empenho")),
+                "fornecedor_tipo": tipo_pessoa, "fornecedor_documento": doc,
+                "competencia": escopo, "link": self.link(escopo),
+            }
+            chave = f"{escopo}|{orgao}|{d['empenho']}|{evento}|{data}|{valor}"
+            itens.append((chave, d))
+        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+
+
+class TCEReceitas(_TCE):
+    id = "tce_receitas"
+    nome = "Receitas arrecadadas"
+    descricao = ("Arrecadação mensal por órgão, fonte de recurso e tipo de receita (impostos, repasses, "
+                 "transferências). Valores negativos são deduções, como a parte do ICMS que vai para o FUNDEB.")
+    tipo = "receitas"
+
+    def limpar(self, escopo, bruto):
+        itens = []
+        ano, mes = escopo.split("-")
+        for r in json.loads(bruto.decode("utf-8")):
+            orgao = limpar_texto(r.get("orgao"))
+            fonte = limpar_texto(r.get("ds_fonte_recurso"))
+            aplic = limpar_texto(r.get("ds_cd_aplicacao_fixo"))
+            alinea = limpar_texto(r.get("ds_alinea"))
+            sub = limpar_texto(r.get("ds_subalinea"))
+            valor = valor_br(r.get("vl_arrecadacao"))
+            nome_receita = re.sub(r"^\d+\s*-\s*", "", sub or alinea or "") or "receita sem nome"
+            d = {
+                "data": f"{ano}-{mes}-01", "valor": valor, "orgao": orgao, "pessoa": None,
+                "titulo": f"{nome_receita} · {fonte or ''}".strip(" ·"),
+                "fonte_recurso": fonte, "codigo_aplicacao": aplic, "alinea": alinea, "subalinea": sub,
+                "competencia": escopo, "link": self.link(escopo),
+            }
+            itens.append((f"{escopo}|{orgao}|{fonte}|{aplic}|{alinea}|{sub}", d))
+        return numerar_repetidas(sorted(itens, key=lambda x: (x[0], x[1]["valor"] or 0)))
+
+
+# ---------------------------------------------------------------- PNCP
+
+class _PNCP:
+    """API aberta de consulta do Portal Nacional de Contratações Públicas."""
+    base = "https://pncp.gov.br/api/consulta/v1"
+    publicador = "Portal Nacional de Contratações Públicas (PNCP)"
+    periodicidade = "diária (os órgãos publicam quando assinam ou abrem a compra)"
+
+    def escopos_padrao(self, hoje, desde=None):
+        if desde:
+            return [str(a) for a in range(max(desde, 2021), hoje.year + 1)]
+        return [str(hoje.year - 1), str(hoje.year)] if hoje.month == 1 else [str(hoje.year)]
+
+    def paginar(self, endpoint, params):
+        out, pag = [], 1
+        while True:
+            b = baixar_url(f"{self.base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50})
+            if not b:
+                break
+            j = json.loads(b.decode("utf-8"))
+            out += j.get("data") or []
+            if not j.get("data") or j.get("paginasRestantes", 0) == 0:
+                break
+            pag += 1
+        return out
+
+    @staticmethod
+    def periodo(escopo):
+        hoje = dt.date.today().strftime("%Y%m%d")
+        return f"{escopo}0101", min(f"{escopo}1231", hoje)
+
+
+class PNCPContratos(_PNCP):
+    id = "pncp_contratos"
+    nome = "Contratos da Prefeitura"
+    descricao = "Contratos e empenhos com força de contrato publicados pela Prefeitura no PNCP, com objeto, fornecedor, valor e vigência."
+
+    def baixar(self, escopo):
+        ini, fim = self.periodo(escopo)
+        dados = self.paginar("contratos", {"dataInicial": ini, "dataFinal": fim, "cnpjOrgao": CNPJ_PREFEITURA})
+        return json.dumps(dados, ensure_ascii=False).encode("utf-8")
+
+    def limpar(self, escopo, bruto):
+        itens = []
+        for c in json.loads(bruto.decode("utf-8")):
+            pf = c.get("tipoPessoa") == "PF"
+            doc = mascarar_cpf(c.get("niFornecedor")) if pf else formatar_cnpj(c.get("niFornecedor"))
+            fornecedor = limpar_texto(c.get("nomeRazaoSocialFornecedor"))
+            objeto = limpar_texto(c.get("objetoContrato"))
+            d = {
+                "data": data_iso(c.get("dataAssinatura")),
+                "valor": c.get("valorGlobal") if c.get("valorGlobal") is not None else c.get("valorInicial"),
+                "orgao": limpar_texto((c.get("unidadeOrgao") or {}).get("nomeUnidade"))
+                         or limpar_texto((c.get("orgaoEntidade") or {}).get("razaoSocial")),
+                "pessoa": fornecedor,
+                "titulo": f"Contrato {c.get('numeroContratoEmpenho')} · {fornecedor} · {(objeto or '')[:140]}",
+                "numero": limpar_texto(c.get("numeroContratoEmpenho")),
+                "processo": limpar_texto(c.get("processo")),
+                "objeto": objeto,
+                "tipo_contrato": limpar_texto((c.get("tipoContrato") or {}).get("nome")),
+                "categoria": limpar_texto((c.get("categoriaProcesso") or {}).get("nome")),
+                "fornecedor_tipo": c.get("tipoPessoa"), "fornecedor_documento": doc,
+                "valor_inicial": c.get("valorInicial"), "valor_global": c.get("valorGlobal"),
+                "valor_parcela": c.get("valorParcela"), "numero_parcelas": c.get("numeroParcelas"),
+                "vigencia_inicio": data_iso(c.get("dataVigenciaInicio")),
+                "vigencia_fim": data_iso(c.get("dataVigenciaFim")),
+                "publicado_pncp": c.get("dataPublicacaoPncp"),
+                "atualizado_pncp": c.get("dataAtualizacao"),
+                "retificacao": c.get("numeroRetificacao"),
+                "controle_pncp": c.get("numeroControlePNCP"),
+                "controle_compra": c.get("numeroControlePncpCompra"),
+                "informacao_complementar": limpar_texto(c.get("informacaoComplementar")),
+                "link": f"https://pncp.gov.br/app/contratos/{CNPJ_PREFEITURA}/{c.get('anoContrato')}/{c.get('sequencialContrato')}",
+            }
+            itens.append((c["numeroControlePNCP"], d))
+        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+
+
+class PNCPLicitacoes(_PNCP):
+    id = "pncp_licitacoes"
+    nome = "Licitações e compras diretas"
+    descricao = ("Pregões, concorrências, dispensas, inexigibilidades e outras contratações abertas pela Prefeitura "
+                 "no PNCP, com objeto, modalidade, situação e valor estimado ou homologado.")
+    modalidades = range(1, 14)
+
+    def baixar(self, escopo):
+        ini, fim = self.periodo(escopo)
+        dados = []
+        for cod in self.modalidades:
+            dados += self.paginar("contratacoes/publicacao", {
+                "dataInicial": ini, "dataFinal": fim, "cnpj": CNPJ_PREFEITURA, "codigoModalidadeContratacao": cod})
+        return json.dumps(dados, ensure_ascii=False).encode("utf-8")
+
+    def limpar(self, escopo, bruto):
+        itens = []
+        for c in json.loads(bruto.decode("utf-8")):
+            objeto = limpar_texto(c.get("objetoCompra"))
+            if objeto:
+                objeto = objeto.strip("“”\"")
+            modalidade = limpar_texto(c.get("modalidadeNome"))
+            homolog = c.get("valorTotalHomologado")
+            d = {
+                "data": data_iso(c.get("dataPublicacaoPncp")),
+                "valor": homolog if homolog else c.get("valorTotalEstimado"),
+                "orgao": limpar_texto((c.get("unidadeOrgao") or {}).get("nomeUnidade"))
+                         or limpar_texto((c.get("orgaoEntidade") or {}).get("razaoSocial")),
+                "pessoa": None,
+                "titulo": f"{modalidade} {c.get('numeroCompra')}/{c.get('anoCompra')} · {(objeto or '')[:160]}",
+                "modalidade": modalidade, "numero": c.get("numeroCompra"), "ano": c.get("anoCompra"),
+                "processo": limpar_texto(c.get("processo")),
+                "objeto": objeto,
+                "situacao": limpar_texto(c.get("situacaoCompraNome")),
+                "srp_registro_de_precos": c.get("srp"),
+                "modo_disputa": limpar_texto(c.get("modoDisputaNome")),
+                "amparo_legal": limpar_texto((c.get("amparoLegal") or {}).get("nome")),
+                "valor_estimado": c.get("valorTotalEstimado"), "valor_homologado": homolog,
+                "abertura_propostas": c.get("dataAberturaProposta"),
+                "encerramento_propostas": c.get("dataEncerramentoProposta"),
+                "atualizado_pncp": c.get("dataAtualizacao"),
+                "controle_pncp": c.get("numeroControlePNCP"),
+                "sistema_origem": c.get("linkSistemaOrigem"),
+                "informacao_complementar": limpar_texto(c.get("informacaoComplementar")),
+                "link": f"https://pncp.gov.br/app/editais/{CNPJ_PREFEITURA}/{c.get('anoCompra')}/{c.get('sequencialCompra')}",
+            }
+            itens.append((c["numeroControlePNCP"], d))
+        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+
+
+FONTES = {f.id: f for f in (TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes())}

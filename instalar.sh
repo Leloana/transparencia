@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Instala ou atualiza o acervo no servidor. Pode rodar quantas vezes quiser.
+# - agenda as coletas e o vigia do site no crontab do usuário (não precisa de sudo)
+# - reinicia o site para carregar o código novo
+# - na primeira vez, dispara a carga histórica em segundo plano
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR"
+sed -i 's/\r$//' ./*.sh          # caso algum arquivo tenha vindo com fim de linha do Windows
+chmod +x ./*.sh
+mkdir -p dados/logs
+
+TMP="$(mktemp)"
+crontab -l 2>/dev/null | sed '/# >>> acervo-transparencia/,/# <<< acervo-transparencia/d' > "$TMP" || true
+cat >> "$TMP" <<EOF
+# >>> acervo-transparencia (gerenciado por $DIR/instalar.sh; não edite à mão)
+@reboot     $DIR/servidor.sh
+*/5 * * * * $DIR/servidor.sh
+15 */3 * * * $DIR/coletar.sh --fontes pncp_contratos,pncp_licitacoes
+40 5 * * *  $DIR/coletar.sh --fontes tce_despesas,tce_receitas
+30 3 * * 0  $DIR/coletar.sh --verificar
+# <<< acervo-transparencia
+EOF
+crontab "$TMP"
+rm -f "$TMP"
+echo "crontab atualizado."
+
+pkill -f "acervo.servidor" 2>/dev/null || true
+sleep 1
+./servidor.sh
+sleep 2
+if pgrep -f "acervo.servidor" >/dev/null; then
+  echo "site no ar: http://$(hostname -I | awk '{print $1}'):${ACERVO_PORTA:-8430}"
+else
+  echo "ERRO: o site não subiu. Veja $DIR/dados/logs/servidor.log"; exit 1
+fi
+
+if [ ! -f dados/.carga_inicial ]; then
+  echo "primeira instalação: carga histórica desde 2021 em segundo plano (pode levar ~40 min)."
+  echo "acompanhe com: tail -f $DIR/dados/logs/coleta.log"
+  nohup bash -c "./coletar.sh --desde 2021 && touch dados/.carga_inicial" >/dev/null 2>&1 &
+fi
