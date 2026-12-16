@@ -101,17 +101,20 @@ class TestTaquaritubaFontes(unittest.TestCase):
         self.assertEqual(pautas[0]["data"], "2026-11-30")
 
     def test_iegm_drenagem_pnate(self):
+        colunas = ["exercicio_ref", "ano_apuracao", "codigo_municipio", "nome", "iegm", "iplanejamento",
+                   "ifiscal", "ieduc", "isaude", "iamb", "icidade", "igov"]
         iegm_raw = json.dumps({
-            "ibge": "3553807", "ano_referencia": 2024,
-            "registro": {"properties": {
-                "id": "3553807", "iEgm-cPlus": [["IEG-M: ", "C+"]],
-                "iFiscal-bPlus": [["i-Fiscal: ", "B+"]], "iEduc-b": [["i-Educ: ", "B"]],
-            }},
+            "metadata": [{"colName": c} for c in colunas],
+            "resultset": [[2024, 2025, 3521804, "Itaí", "C+", "C+", "B", "C+", "C+", "C+", "C", "A"],
+                          [2024, 2025, 3553807, "Taquarituba", "C+", "C", "B+", "B", "B", "C", "C", "C+"]],
         }).encode("utf-8")
-        iegm = dict(TCEIegm().limpar("atual", iegm_raw))
+        iegm = dict(TCEIegm().limpar("2024", iegm_raw))
+        self.assertEqual(len(iegm), 8)
         self.assertEqual(iegm["2024-iEgm"]["conceito"], "C+")
         self.assertEqual(iegm["2024-iEgm"]["medida"], 2)
         self.assertEqual(iegm["2024-iFiscal"]["medida"], 4)
+        self.assertEqual(iegm["2024-iEgm"]["data"], "2024-12-31")
+        self.assertEqual(iegm["2024-iEgm"]["ano_apuracao"], 2025)
 
         dren_raw = json.dumps({
             "ibge": "3553807", "ano": 2024,

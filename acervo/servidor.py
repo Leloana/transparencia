@@ -21,6 +21,22 @@ from .compras import compras
 from .fontes import FONTES, VIZINHOS, sem_acento
 
 TITULO = "Acervo de Transparência · Taquarituba/SP"
+REPO = "https://github.com/Leloana/transparencia"
+REPO_CURTO = "github.com/Leloana/transparencia"
+DESCRICAO = ("Dados públicos de Taquarituba/SP (IBGE 3553807) copiados de fontes oficiais por script, com histórico "
+             "auditável: orçamento, compras, pessoal, saúde, educação, saneamento e comparação com cidades vizinhas. "
+             "Tem API JSON aberta e um guia para agentes de IA em /llms.txt.")
+# (página, API equivalente, nome, o que responde). Usado no início, no /llms.txt, no /api e no sitemap.
+GUIA = [
+    ("/painel", "/api/painel", "Cidade em números", "População, PIB, receitas e pagamentos mês a mês."),
+    ("/temas", "/api/temas", "Por tema", "Saúde, educação, saneamento, pessoal e repasses federais nas contas anuais."),
+    ("/servicos", "/api/servicos", "Serviços e gastos", "Matrículas, Ideb, consultas, servidores por cargo e saneamento ao lado do gasto."),
+    ("/compras", "/api/compras", "Compras e contratos", "Licitações, contratos, atas e aditivos cruzados com os pagamentos, com alertas de conferência."),
+    ("/regiao", "/api/regiao", "Comparar cidades", "Taquarituba ao lado de Itaí, Fartura e Taguaí no mesmo ano."),
+    ("/busca", "/api/registros", "Buscar", "Qualquer registro por palavra, fornecedor, órgão, período ou valor."),
+    ("/atualizacoes", "/api/execucoes", "Atualizações", "O que cada coleta trouxe, mudou ou removeu, com a cadeia de hashes."),
+    ("/sobre", "/api", "Sobre e API", "Como o acervo funciona, fontes, privacidade e exemplos da API."),
+]
 POR_PAGINA = 50
 LIMITE_MAX = 500
 
@@ -185,7 +201,17 @@ main,header,footer{max-width:980px;margin:0 auto;padding:0 20px}
 header{padding-top:28px;border-bottom:1px solid #ccc;padding-bottom:12px}
 header a.marca{color:#111;text-decoration:none;font-size:1.35em;font-weight:bold}
 nav{margin-top:6px;font-family:Arial,Helvetica,sans-serif;font-size:.85em}
-nav a{margin-right:18px}
+nav a{margin-right:18px;display:inline-block;padding:2px 0}
+nav a[aria-current]{color:#111;font-weight:bold;text-decoration:none;border-bottom:2px solid #111}
+a.pular{position:absolute;left:-9999px}
+a.pular:focus{left:8px;top:8px;background:#fff;padding:6px 10px;border:1px solid #111}
+p.trilha{margin:20px 0 -16px;color:#444;font-size:.8em;font-family:Arial,Helvetica,sans-serif}
+p.indice{font-family:Arial,Helvetica,sans-serif;font-size:.85em;line-height:2}
+p.indice a{margin-right:14px;white-space:nowrap}
+h3{font-size:1.05em;margin:28px 0 4px}
+ol.lista li.vazio a{color:#555}
+details{margin:12px 0}
+summary{cursor:pointer;font-family:Arial,Helvetica,sans-serif;font-size:.85em;color:#0b3d91}
 a{color:#0b3d91}
 h1{font-size:1.6em;margin:28px 0 8px;font-weight:normal}
 h2{font-size:1.2em;margin:32px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px;font-weight:normal}
@@ -212,22 +238,61 @@ pre{background:#f6f6f6;padding:12px;overflow-x:auto;font-size:.8em}
 .pag a,.pag span{margin-right:14px}
 .ok{color:#1a6b1a}.erro{color:#a40000}.alerta,.parcial{color:#8a5a00}
 footer{margin-top:48px;padding:16px 20px 40px;border-top:1px solid #ccc;color:#444;font-family:Arial,Helvetica,sans-serif;font-size:.8em}
+@media(max-width:640px){
+body{font-size:17px}
+main,header,footer{padding-left:14px;padding-right:14px}
+main{overflow-x:auto}
+dl{grid-template-columns:1fr;gap:0}
+dd{margin-bottom:8px}
+form.filtros input[name=q]{width:100%}
+ol.lista .valor{float:none;display:block}
+}
 """
 
 
-def pagina(titulo, corpo):
+# Coleções da página inicial agrupadas por assunto. Fonte nova sem grupo cai em "Outras".
+GRUPOS = [
+    ("orcamento", "Orçamento e contas", ["tce_despesas", "tce_receitas", "tesouro_dca", "tesouro_fiscal", "cgu_emendas", "tce_iegm"]),
+    ("compras", "Compras e contratos", ["pncp_licitacoes", "pncp_contratos", "pncp_atas", "pncp_aditivos", "pncp_itens", "prefeitura_licitacoes"]),
+    ("atos", "Atos oficiais e Câmara", ["prefeitura_diario", "prefeitura_legislacao", "camara_proposicoes"]),
+    ("pessoal", "Pessoal", ["prefeitura_cargos", "camara_cargos", "prefeitura_concursos"]),
+    ("saude", "Saúde e proteção social", ["sus_atendimentos", "sus_cnes", "mds_protecao"]),
+    ("educacao", "Educação", ["inep_escola", "fnde_pnae", "fnde_pnate"]),
+    ("saneamento", "Saneamento", ["sinisa_agua", "sinisa_esgoto", "sinisa_residuos", "sinisa_drenagem", "ibge_esgoto", "ibge_domicilios"]),
+    ("cidade", "População e economia", ["ibge_cidade", "ibge_demografia", "ibge_economia", "ibge_ipca"]),
+    ("vizinhos", "Cidades vizinhas", ["regiao", "itai_diario", "itai_licitacoes"]),
+]
+
+MENU = [("/", "Início")] + [(u, nome) for u, _, nome, _ in GUIA]
+
+
+def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
+    """secao: endereço do item do menu a destacar (padrão: o que tem o mesmo nome do título).
+    trilha: [(endereço, texto)] do caminho até a página, mostrado acima do título."""
+    secao = secao or next((u for u, nome in MENU if nome == titulo), None)
+    atual = ' aria-current="page"'
+    menu = "".join(f'<a href="{u}"{atual if u == secao else ""}>{esc(nome)}</a>' for u, nome in MENU)
+    migalhas = ""
+    if trilha:
+        migalhas = '<p class="trilha">' + " › ".join(f'<a href="{u}">{esc(t)}</a>' for u, t in trilha) + " ›</p>"
     return f"""<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(titulo)} · {esc(TITULO)}</title>
-<link rel="alternate" type="application/json" href="/api">
+<meta name="description" content="{esc(DESCRICAO)}">
+<link rel="alternate" type="application/json" href="/api" title="Índice da API JSON">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Guia para agentes de IA">
+<link rel="sitemap" type="application/xml" href="/sitemap.xml">{cabeca}
 <style>{CSS}</style></head><body>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
 <header><a class="marca" href="/">{esc(TITULO)}</a>
-<nav><a href="/">Acervo</a><a href="/painel">Cidade em números</a><a href="/temas">Por tema</a><a href="/servicos">Serviços e gastos</a><a href="/compras">Compras e contratos</a><a href="/regiao">Comparar cidades</a><a href="/busca">Buscar</a><a href="/atualizacoes">Atualizações</a><a href="/sobre">Sobre e API</a></nav></header>
-<main>{corpo}</main>
+<nav aria-label="Seções">{menu}</nav></header>
+<main id="conteudo">{migalhas}{corpo}</main>
 <footer>Dados públicos copiados automaticamente das fontes oficiais e limpos por script, sem edição manual.
 Sempre confira na origem antes de citar. Cada atualização fica registrada em
-<a href="/atualizacoes">Atualizações</a>, com hash encadeado para auditoria.</footer>
+<a href="/atualizacoes">Atualizações</a>, com hash encadeado para auditoria.
+<br>Código aberto em <a href="{REPO}">{REPO_CURTO}</a> ·
+<a href="/llms.txt">guia para agentes de IA</a> · <a href="/api">API JSON</a></footer>
 </body></html>"""
 
 
@@ -324,7 +389,7 @@ def html_comparacao(d):
             partes.append(f'<div><a href="/registro/{rid}">{esc(chave)} · {esc(v)}</a></div>')
         partes.append('</details>')
     partes.append(f'<p><a href="/api/regiao?ano={ano}">Comparação em JSON</a></p>')
-    return pagina("Comparação regional", "".join(partes))
+    return pagina("Comparar cidades", "".join(partes))
 
 
 def html_servicos(d):
@@ -711,25 +776,89 @@ def html_painel(d):
     return pagina("Cidade em números", "".join(corpo))
 
 
-def html_inicio(con, p):
+def html_inicio(con, p, base=""):
     fontes = info_fontes(con)
+    por_id = {f["id"]: f for f in fontes}
+    com_dados = [f for f in fontes if f["itens"]]
+    agrupadas = {i for _, _, ids in GRUPOS for i in ids}
+    grupos = [(a, nome, [por_id[i] for i in ids if i in por_id]) for a, nome, ids in GRUPOS]
+    grupos.append(("outras", "Outras", [f for f in fontes if f["id"] not in agrupadas]))
+    grupos = [g for g in grupos if g[2]]
+    guia = "".join(f"<tr><td><a href='{u}'>{esc(nome)}</a></td><td>{esc(desc)}</td></tr>" for u, _, nome, desc in GUIA)
     corpo = ["<h1>Acervo de dados públicos de Taquarituba/SP</h1>",
-             "<p>Despesas, receitas, contratos e licitações da Prefeitura e da Câmara, copiados automaticamente "
-             "dos portais oficiais, organizados e guardados com histórico de cada mudança.</p>",
-             '<form class="filtros" action="/busca"><input name="q" placeholder="buscar em todo o acervo"> <button>Buscar</button></form>',
-             "<h2>Coleções</h2><ol class='lista'>"]
-    for f in fontes:
-        per = f"de {data_br(f['data_mais_antiga'])} a {data_br(f['data_mais_recente'])}" if f["data_mais_antiga"] else "ainda sem dados"
-        corpo.append(
-            f"<li><span class='valor'>{f['itens']:,} itens</span>".replace(",", ".") +
-            f"<div class='linha1'>{esc(f['publicador'])} · {per}</div>"
-            f"<a href='/fonte/{f['id']}'>{esc(f['nome'])}</a><div class='meta'>{esc(f['descricao'])} "
-            f"Última coleta: {data_br(f['ultima_coleta']) or 'nunca'}.</div></li>")
-    corpo.append("</ol>")
+             "<p>Orçamento, compras, pessoal, saúde, educação e saneamento do município, copiados automaticamente "
+             "dos portais oficiais, organizados e guardados com o histórico de cada mudança. "
+             "Os registros são os das fontes, com o link de origem em cada item. Os painéis somam e dividem esses "
+             "registros e explicam a conta no campo <code>metodo</code> da versão em JSON.</p>",
+             '<form class="filtros" action="/busca"><input name="q" placeholder="buscar em todo o acervo (ex.: merenda, nome do fornecedor, CNPJ)"> <button>Buscar</button></form>',
+             "<h2 id='como-navegar'>Por onde começar</h2>",
+             f"<table><tr><th>Página</th><th>O que você encontra</th></tr>{guia}</table>",
+             "<p class='meta'>Os painéis mostram um ano por vez e trazem os links para trocar de ano. "
+             "Todo registro tem o link da origem e as versões que já teve. "
+             "<a href='#para-ia'>Instruções para agentes de IA</a> no fim da página.</p>",
+             f"<h2 id='colecoes'>Coleções</h2><p>Os dados brutos, uma coleção por fonte oficial. "
+             f"{len(com_dados)} de {len(fontes)} já têm dados.</p>",
+             "<p class='indice'>" + " ".join(f"<a href='#{a}'>{esc(nome)} ({len(fs)})</a>" for a, nome, fs in grupos) + "</p>"]
+    for a, nome, fs in grupos:
+        corpo.append(f"<h3 id='{a}'>{esc(nome)}</h3><ol class='lista'>")
+        for f in fs:
+            per = f"de {data_br(f['data_mais_antiga'])} a {data_br(f['data_mais_recente'])}" if f["data_mais_antiga"] else ""
+            if not f["itens"]:
+                corpo.append(f"<li class='vazio'><div class='linha1'>{esc(f['publicador'])} · ainda sem dados</div>"
+                             f"<a href='/fonte/{f['id']}'>{esc(f['nome'])}</a></li>")
+                continue
+            corpo.append(
+                f"<li><span class='valor'>{f['itens']:,} itens</span>".replace(",", ".") +
+                f"<div class='linha1'>{esc(f['publicador'])}{' · ' + per if per else ''}</div>"
+                f"<a href='/fonte/{f['id']}'>{esc(f['nome'])}</a><div class='meta'>{esc(f['descricao'])} "
+                f"Última coleta: {data_br(f['ultima_coleta']) or 'nunca'}.</div></li>")
+        corpo.append("</ol>")
     ult = con.execute("SELECT * FROM execucoes ORDER BY id DESC LIMIT 5").fetchall()
     if ult:
         corpo.append("<h2>Últimas atualizações</h2>" + tabela_execucoes(ult) + "<p><a href='/atualizacoes'>ver todas</a></p>")
-    return pagina("Início", "".join(corpo))
+    pares = "".join(f"<tr><td><a href='{u}'><code>{u}</code></a></td><td><a href='{api}'><code>{api}</code></a></td>"
+                    f"<td>{esc(desc)}</td></tr>" for u, api, _, desc in GUIA)
+    corpo.append(
+        "<h2 id='para-ia'>Para agentes de IA e programas</h2>"
+        "<ol>"
+        "<li>Leia <a href='/llms.txt'><code>/llms.txt</code></a>: fontes, endpoints e cuidados em texto curto.</li>"
+        "<li>Prefira a API às páginas. <a href='/api'><code>/api</code></a> lista os endpoints e "
+        "<a href='/api/fontes'><code>/api/fontes</code></a> diz o período e a quantidade de itens de cada coleção. "
+        "É só leitura, sem chave, com CORS liberado.</li>"
+        "<li>Coleção com 0 itens ainda não foi coletada ou veio vazia da origem (veja <code>ultima_coleta</code> "
+        "em <code>/api/fontes</code>). Ausência de dado não significa zero.</li>"
+        "<li>Não some eventos diferentes da mesma despesa (empenhado, liquidado, pago) nem indicadores com transações. "
+        "Em indicadores use <code>medida</code> e <code>unidade</code>.</li>"
+        "<li>Ao citar um número, informe o <code>link</code> de origem do item e a data da coleta.</li>"
+        f"<li>O código que coleta e calcula tudo é aberto: <a href='{REPO}'>{REPO_CURTO}</a>. "
+        f"As lacunas conhecidas estão no <a href='{REPO}/blob/main/TODO.md'>checklist de dados</a>.</li>"
+        "</ol>"
+        f"<table><tr><th>Página</th><th>Equivalente em JSON</th><th>Conteúdo</th></tr>{pares}"
+        "<tr><td><code>/fonte/&lt;id&gt;</code></td><td><code>/api/registros?fonte=&lt;id&gt;</code></td><td>Uma coleção.</td></tr>"
+        "<tr><td><code>/registro/&lt;n&gt;</code></td><td><code>/api/registros/&lt;n&gt;</code></td><td>Um item e seu histórico.</td></tr>"
+        "</table>")
+    ld = {"@context": "https://schema.org", "@type": "DataCatalog", "name": TITULO, "description": DESCRICAO,
+          "url": base + "/", "inLanguage": "pt-BR", "isAccessibleForFree": True,
+          "spatialCoverage": {"@type": "City", "name": "Taquarituba, São Paulo, Brasil", "identifier": "IBGE 3553807"},
+          "dataset": [{"@type": "Dataset", "name": f["nome"], "identifier": f["id"], "description": f["descricao"],
+                       "creator": {"@type": "Organization", "name": f["publicador"]},
+                       "url": f"{base}/fonte/{f['id']}",
+                       "distribution": {"@type": "DataDownload", "encodingFormat": "application/json",
+                                        "contentUrl": f"{base}/api/registros?fonte={f['id']}"}} for f in com_dados]}
+    cabeca = '\n<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + "</script>"
+    return pagina("Início", "".join(corpo), cabeca)
+
+
+def sitemap_xml(con, base):
+    urls = ["/"] + [u for u, *_ in GUIA] + ["/llms.txt"] + [f"/fonte/{f}" for f in FONTES]
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join(f"<url><loc>{esc(base + u)}</loc></url>\n" for u in urls) + "</urlset>\n")
+
+
+def robots_txt(base):
+    return (f"# Dados públicos, leitura livre para pessoas, buscadores e agentes de IA.\n"
+            f"# Guia para agentes: {base}/llms.txt · API: {base}/api · Código: {REPO}\n"
+            f"User-agent: *\nAllow: /\nSitemap: {base}/sitemap.xml\n")
 
 
 def html_fonte(con, fid, p):
@@ -739,7 +868,8 @@ def html_fonte(con, fid, p):
     p = {**p, "fonte": fid}
     return pagina(f.nome, f"<h1>{esc(f.nome)}</h1><p class='sub'>{esc(f.publicador)} · atualização na origem: "
                           f"{esc(f.periodicidade)}</p><p>{esc(f.descricao)}</p>"
-                  + form_filtros(p, fid) + lista_html(con, p, fid))
+                  + form_filtros(p, fid) + lista_html(con, p, fid),
+                  trilha=[("/", "Início"), ("/#colecoes", "Coleções")])
 
 
 def html_busca(con, p):
@@ -764,7 +894,7 @@ def html_registro(con, rid):
             v = reais(v)
         elif k == "data" or k.startswith(("vigencia_", "publicado_", "atualizado_", "abertura_", "encerramento_")):
             v = data_br(v)
-        if k in ("link", "sistema_origem"):
+        if k in ("link", "sistema_origem", "painel"):
             linhas.append(f'<dt>{rot}</dt><dd><a href="{esc(v)}" rel="noopener noreferrer">{esc(v)}</a></dd>')
         else:
             linhas.append(f"<dt>{rot}</dt><dd>{esc(v)}</dd>")
@@ -779,13 +909,13 @@ def html_registro(con, rid):
         if h["dados"]:
             anterior = h["dados"]
     aviso = "<p class='erro'>Este item não aparece mais na fonte de origem. Mantido aqui como registro histórico.</p>" if r["removido"] else ""
-    corpo = (f"<p class='sub'><a href='/fonte/{r['fonte']}'>{esc(f.nome if f else r['fonte'])}</a></p>"
-             f"<h1>{esc(d.get('titulo'))}</h1>{aviso}<dl>{''.join(linhas)}</dl>"
+    corpo = (f"<h1>{esc(d.get('titulo'))}</h1>{aviso}<dl>{''.join(linhas)}</dl>"
              f"<h2>Histórico deste item</h2><table><tr><th>quando</th><th>coleta</th><th>o que houve</th><th>hash da versão</th></tr>"
              f"{''.join(hl)}</table>"
              f"<p class='meta'>Chave na origem: <code>{esc(r['chave'])}</code> · "
              f"<a href='/api/registros/{rid}'>ver em JSON</a></p>")
-    return pagina(d.get("titulo") or "Registro", corpo)
+    return pagina(d.get("titulo") or "Registro", corpo,
+                  trilha=[("/", "Início"), ("/#colecoes", "Coleções"), (f"/fonte/{r['fonte']}", f.nome if f else r["fonte"])])
 
 
 def tabela_execucoes(linhas):
@@ -846,7 +976,7 @@ def html_execucao(con, eid, p):
              f"no servidor (pasta dados/), com o SHA-256 abaixo.</p><table><tr><th>período</th><th class='n'>bytes</th><th>sha256</th></tr>{tb}</table>"
              f"<h2>O que mudou</h2><p class='meta'>Filtrar: {filtros} · <a href='/atualizacoes/{eid}'>todos</a></p>"
              f"<ol class='lista'>{lis}</ol>{nav}<p class='meta'><a href='/api/execucoes/{eid}'>ver em JSON</a></p>")
-    return pagina(f"Coleta #{eid}", corpo)
+    return pagina(f"Coleta #{eid}", corpo, secao="/atualizacoes", trilha=[("/", "Início"), ("/atualizacoes", "Atualizações")])
 
 
 def html_compras(d):
@@ -931,6 +1061,9 @@ def html_sobre(base):
 <p>Um script no servidor consulta as fontes oficiais várias vezes ao dia, limpa os dados (datas, valores, nomes,
 documentos) e compara com o que já estava guardado. Nada é apagado: se um item muda ou some da origem, a versão antiga
 continua aqui, e a mudança entra no <a href="/atualizacoes">registro de atualizações</a>.</p>
+<p>O código é aberto e está em <a href="{REPO}">{REPO_CURTO}</a>: dá para ler como cada fonte é
+baixada e limpa, conferir os cálculos dos painéis e ver no <a href="{REPO}/blob/main/TODO.md">checklist de dados</a>
+o que ainda falta. Só usa a biblioteca padrão do Python 3.</p>
 <h2>Fontes</h2><ul>{"".join(f"<li><b>{esc(f.nome)}</b>: {esc(f.publicador)}. {esc(f.descricao)}</li>" for f in FONTES.values())}</ul>
 <h2>Privacidade</h2><p>Pessoas físicas aparecem só com o código do TCE ou com o CPF mascarado (***.123.456-**), como no
 Portal da Transparência federal.</p>
@@ -948,12 +1081,26 @@ coleta anterior. Mudar qualquer coisa no passado quebra a cadeia, e <a href="/ap
 
 def llms_txt(base):
     fontes = "\n".join(f"- {f.id}: {f.nome}. {f.descricao} Origem: {f.publicador}." for f in FONTES.values())
+    paginas = "\n".join(f"- {u} = {api} : {nome}. {desc}" for u, api, nome, desc in GUIA)
     return f"""# Acervo de Transparência de Taquarituba/SP
 
-> API JSON somente leitura, sem autenticação, com dados públicos de despesas, receitas, contratos e licitações
-> do município de Taquarituba/SP (IBGE 3553807), coletados de fontes oficiais por script e com histórico auditável.
+> API JSON somente leitura, sem autenticação, com dados públicos do município de Taquarituba/SP (IBGE 3553807):
+> orçamento e execução, compras e contratos, pessoal, saúde, educação, saneamento, proteção social, atos oficiais
+> e comparação com Itaí, Fartura e Taguaí. Coletados de fontes oficiais por script, com histórico auditável.
 
 Base: {base}
+Código-fonte (coletores, limpeza e cálculos dos painéis): {REPO}
+Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
+
+## Por onde começar
+1. GET /api/fontes para ver quais coleções têm dados (itens > 0), o período coberto e a última coleta. Coleção com 0 itens ainda não foi coletada neste servidor (ultima_coleta nulo) ou veio vazia da origem.
+2. Para uma pergunta ampla, use o painel pronto mais próximo (lista abaixo). Para um item específico, use /api/registros com filtros.
+3. Confira o campo metodo dos painéis antes de comparar ou somar. null e ausência significam dado indisponível, nunca zero.
+
+## Páginas e a API equivalente
+{paginas}
+- /fonte/{{id}} = /api/registros?fonte={{id}} : uma coleção
+- /registro/{{n}} = /api/registros/{{n}} : um item, com link de origem e todas as versões
 
 ## Fontes (parâmetro fonte)
 {fontes}
@@ -985,6 +1132,8 @@ Base: {base}
 def api_indice(base):
     return {"nome": TITULO, "base": base, "autenticacao": "nenhuma (somente leitura)",
             "documentacao": base + "/sobre", "para_agentes": base + "/llms.txt",
+            "codigo_fonte": REPO, "lacunas_conhecidas": REPO + "/blob/main/TODO.md",
+            "paginas": {u: {"nome": nome, "responde": desc, "api": api} for u, api, nome, desc in GUIA},
             "endpoints": {
                 "/api/compras": "cruzamento PNCP x TCE-SP x portal municipal, alertas por ano=AAAA",
                 "/api/regiao": "comparação regional por ano",
@@ -1054,7 +1203,7 @@ class Manipulador(BaseHTTPRequestHandler):
     def rotear(self, con, c, p):
         m = re.fullmatch
         if c == "/":
-            return self.enviar(200, html_inicio(con, p))
+            return self.enviar(200, html_inicio(con, p, self.base()))
         if c in ("/compras", "/api/compras"):
             con.execute("BEGIN")
             dados = compras(con, p.get("ano"))
@@ -1094,7 +1243,9 @@ class Manipulador(BaseHTTPRequestHandler):
         if c == "/llms.txt":
             return self.enviar(200, llms_txt(self.base()), "text/plain; charset=utf-8")
         if c == "/robots.txt":
-            return self.enviar(200, "User-agent: *\nAllow: /\n", "text/plain; charset=utf-8")
+            return self.enviar(200, robots_txt(self.base()), "text/plain; charset=utf-8")
+        if c == "/sitemap.xml":
+            return self.enviar(200, sitemap_xml(con, self.base()), "application/xml; charset=utf-8")
         if x := m(r"/fonte/([a-z_]+)", c):
             return self.html_ou_404(html_fonte(con, x[1], p))
         if x := m(r"/registro/(\d+)", c):

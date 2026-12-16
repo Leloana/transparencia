@@ -9,6 +9,8 @@ from .indicadores import razao
 CIDADES = {"3553807": "Taquarituba", **VIZINHOS}
 # As chaves regionais começam pelo código IBGE de sete dígitos.
 FILTRO_REGIAO = "(r.fonte != 'regiao' OR substr(r.chave,1,7) IN (" + ",".join("?" for _ in VIZINHOS) + "))"
+# Origens regionais guardadas para consulta em /api/registros, fora dos cálculos desta comparação.
+FORA_DA_COMPARACAO = {"tce_iegm", "sinisa_drenagem", "fnde_pnate", "mds_protecao", "ibge_demografia", "ibge_economia"}
 METRICAS = {
     "habitantes": ("População", "pessoas"),
     "pib_hab": ("PIB por habitante", "R$"),
@@ -75,7 +77,7 @@ def comparacao(con, ano=None):
         d = json.loads(texto)
         cod = d.get("municipio_ibge", "3553807")
         indicador = d.get("indicador")
-        if not indicador:
+        if not indicador or d.get("origem") in FORA_DA_COMPARACAO:
             continue
         if indicador == "0301010064":
             consultas[cod][d["competencia"]] = d["medida"]

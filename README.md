@@ -44,9 +44,9 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
 | `sinisa_esgoto` | Rede, tratamento e despesas da prestadora | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_residuos` | Coleta de resíduos, seletiva e despesas (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_drenagem` | Drenagem, pavimentação e risco hidrológico (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
-| `tce_iegm` | Índice de Efetividade da Gestão Municipal (IEG-M e 7 dimensões) | Painel IEG-M · TCE-SP | dia 8 às 02:20 |
+| `tce_iegm` | Índice de Efetividade da Gestão Municipal (IEG-M e 7 dimensões), por exercício desde 2014 | Painel IEG-M · TCE-SP | dia 8 às 02:20 |
 | `cgu_emendas` | Emendas parlamentares federais pagas | Portal da Transparência · CGU | dia 8 às 02:20 |
-| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA, PNAE, Emendas, TCE mensal) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
+| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA com drenagem, PNAE, PNATE, Emendas, TCE mensal, IEG-M, MDS, demografia e economia do IBGE) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
 
 ## Serviços e comparação regional
 
@@ -133,6 +133,36 @@ inteiras mesmo com `--desde`. O histórico é pequeno e pode receber revisões.
   Testes locais com `python -m unittest`.
 
 Para incluir uma fonte nova, crie uma classe em `acervo/fontes.py` com `escopos_padrao`, `baixar` e `limpar`, e registre em `FONTES`.
+No deploy seguinte o `instalar.sh` roda `coletar.sh --novas --pendentes --desde 2021`: faz a carga histórica só das
+fontes que ainda não têm nenhuma coleta concluída e repete os períodos que falharam ao baixar e não foram recuperados
+depois (até 3 tentativas no total por período). Sem nada a fazer, o comando sai na hora.
+A decisão é por fonte. Quando uma fonte que já existe ganha séries ou anos novos, a carga é manual. Depois desta
+versão, num banco que já tinha `tce_iegm` ou `regiao`, rode `./coletar.sh --fontes tce_iegm,ibge_economia,regiao --desde 2021`.
+
+Cuidados que valem para todas as fontes:
+
+- Os horários da tabela são os do relógio do servidor.
+- Quando a origem responde 429 (limite de pedidos), a coleta espera o `Retry-After` (até 2 minutos) antes de tentar
+  de novo. Se uma origem esgota as tentativas com 429 ou 503, os pedidos seguintes a ela naquela fonte fazem uma
+  tentativa só, até ela voltar a responder, para não segurar a trava de coleta. A coleta fica como `parcial` e os períodos que faltaram são
+  repetidos por `./coletar.sh --pendentes` (o deploy já chama) ou à mão, por exemplo
+  `./coletar.sh --fontes pncp_licitacoes --escopos 2024`.
+- `pncp_itens` busca os itens das licitações que já estão no banco. Se um ano de `pncp_licitacoes` falhou e foi
+  recuperado depois, rode `./coletar.sh --fontes pncp_itens --desde <ano>`, que refaz os itens de `<ano>` até hoje
+  (a fonte começa em 2023).
+- Os portais municipais trazem datas digitadas com erro (`0000-00-00`, ano 1019, ano 2202). A data do registro só aceita
+  dia que existe, de 1900 até o fim do ano seguinte. Se houver outra data válida no item ela é usada, senão o registro
+  fica sem data. O valor recusado fica em `data_invalida_na_origem`. Nada é corrigido por suposição.
+- O IEG-M vem da consulta que o painel do TCE-SP usa para exportar as faixas, uma por exercício avaliado.
+  O mapa da página inicial do painel está parado no exercício 2020 e não é mais usado. O `link` de cada registro
+  é a consulta do exercício, que traz todos os municípios.
+- O CEMPRE tem duas séries em `ibge_economia`: `cempre_*` (tabela 1685, até 2021) e `cempre_2022_*` (tabela 9509,
+  de 2022 em diante). O IBGE mudou a metodologia e os números não se emendam.
+- Na fonte `regiao`, as origens `tce_iegm`, `sinisa_drenagem`, `fnde_pnate`, `mds_protecao`, `ibge_demografia` e
+  `ibge_economia` ficam disponíveis em `/api/registros?fonte=regiao` mas ainda não entram nos cálculos de `/regiao`.
+  Só entram exercícios de 2022 em diante, como nas demais séries regionais. Ficam de fora o CEMPRE antigo e a
+  lista de equipamentos do SUAS. Todo registro regional tem `valor` nulo para não entrar em somas. Quando a origem
+  traz reais, o número fica em `valor_origem` e em `medida`.
 
 ## Como o histórico é auditável
 
@@ -149,7 +179,11 @@ Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8
 
 - Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
 - API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/auditoria/verificar`
-- Para agentes: `/llms.txt` explica tudo em texto curto.
+- Para agentes: `/llms.txt` explica tudo em texto curto (fontes, endpoints, par página/API e link deste repositório).
+  A página inicial tem a seção "Para agentes de IA e programas" e um JSON-LD `DataCatalog` com as coleções que têm dados.
+  `/robots.txt` e `/sitemap.xml` apontam os mesmos caminhos.
+- O menu, o guia da página inicial, o `/llms.txt`, o `/api` e o sitemap saem da lista `GUIA` em `acervo/servidor.py`.
+  As coleções da página inicial são agrupadas por assunto em `GRUPOS`. Fonte nova sem grupo aparece em "Outras".
 
 ## Deploy
 

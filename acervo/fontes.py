@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .novas_fontes import baixar_url  # noqa: F401 (uma implementação só, usada por todas as fontes)
 from .servicos import Atendimentos, Escola, Servidores, Sinisa, baixar_consultas, limpar_consultas
 from .novas_fontes import (
     CNESEstabelecimentos,
@@ -56,28 +57,6 @@ USER_AGENT = "acervo-transparencia/1.0 (coleta de dados abertos)"
 
 
 # ---------------------------------------------------------------- utilidades
-
-def baixar_url(url, params=None, tentativas=5, timeout=120):
-    """GET com novas tentativas. Devolve bytes, ou None para 204/404."""
-    if params:
-        url = url + "?" + urllib.parse.urlencode(params)
-    ultimo = None
-    for i in range(tentativas):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                if r.status == 204:
-                    return None
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code in (204, 404):
-                return None
-            ultimo = f"HTTP {e.code} em {url}"
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-            ultimo = f"{type(e).__name__}: {e} em {url}"
-        time.sleep(3 * (i + 1))
-    raise RuntimeError(f"falha ao baixar ({ultimo})")
-
 
 def limpar_texto(s):
     if s is None:
@@ -573,23 +552,38 @@ class _EmendasRegional(EmendasFederais):
     detalhar = False
 
 
+class _FNDEPnateRegional(FNDEPnate):
+    detalhar = False
+
+
 class Regiao:
     id = "regiao"
     nome = "Municípios vizinhos · indicadores comparáveis"
     descricao = "Dados separados por município, sem inclusão nos totais de Taquarituba."
-    publicador = "IBGE, Inep, Tesouro Nacional, SINISA, FNDE, CGU, TCE-SP e DATASUS"
+    publicador = "IBGE, Inep, Tesouro Nacional, SINISA, FNDE, CGU, MDS, TCE-SP e DATASUS"
     periodicidade = "Conforme cada série"
     tipos = {"dca": ContasAnuais, "pop": IBGECidade, "escola": Escola,
              "sinisa": Sinisa, "sinisa_agua": SinisaAgua, "sinisa_residuos": SinisaResiduos,
              "esgoto": Esgoto, "domicilios": IBGEDomicilios, "fiscal": TesouroFiscal,
              "cnes": _CNESRegional, "pnae": _FNDEPnaeRegional, "emendas": _EmendasRegional,
-             "tce": TCEResumoRegional}
+             "tce": TCEResumoRegional,
+             # Mesmas bases de Taquarituba, guardadas para consulta. Ainda não entram na página /regiao.
+             "iegm": TCEIegm, "drenagem": SinisaDrenagem, "pnate": _FNDEPnateRegional,
+             "mds": MDSProtecaoSocial, "demografia": IBGEDemografia, "economia": IBGEEconomiaAgro}
+
+    # CEMPRE antigo termina em 2021. Equipamentos do SUAS têm data de atualização cadastral, e o corte de 2022
+    # deixaria a lista dos vizinhos pela metade.
+    sem_uso_regional = {("economia", "cempre"), ("mds", "equipamentos")}
 
     def escopos_padrao(self, hoje, desde=None):
         escopos = []
         for tipo, classe in self.tipos.items():
             periodos = (["estimativa", "censo", "pib"] if tipo == "pop" else
                         classe().escopos_padrao(hoje, desde))
+            # O grupo regional começa em 2022 (ver limpar): não pede o que seria descartado inteiro.
+            # O corte por ano vale só para o IEG-M. Em outros tipos o período pode ser um código, não um ano.
+            periodos = [p for p in periodos if (tipo, p) not in self.sem_uso_regional
+                        and not (tipo == "iegm" and int(p) < 2022)]
             escopos.extend(f"{cod}-{tipo}-{p}" for cod in VIZINHOS for p in periodos)
         return escopos + ["consultas"]
 
@@ -615,6 +609,9 @@ class Regiao:
             ano = int(d["data"][:4])
             if ano < 2022:
                 continue
+            if d.get("valor") is not None:
+                # Valor em reais de um vizinho não pode entrar nas somas de /api/registros e /api/resumo.
+                d["valor_origem"], d["valor"] = d["valor"], None
             d.update(ano=ano, municipio_ibge=fonte.ibge, municipio=fonte.municipio,
                      origem=fonte.id, titulo=fonte.municipio+" · "+d["titulo"])
             itens.append((f"{escopo}-{chave}", d))

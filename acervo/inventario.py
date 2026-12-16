@@ -41,7 +41,7 @@ ITENS = [
     ("tce_iegm", "iEgm", "Índice de Efetividade da Gestão (IEG-M / TCE-SP)"),
     ("mds_protecao", "pbf_familias", "CadÚnico, Bolsa Família e BPC (MDS)"),
     ("ibge_demografia", "alfabetizacao_6794", "Demografia e alfabetização no Censo 2022"),
-    ("ibge_economia", "cempre_v706", "Empresas, emprego e agropecuária (IBGE)"),
+    ("ibge_economia", "cempre_2022_v706", "Empresas, emprego e agropecuária (IBGE)"),
     ("cgu_emendas", None, "Emendas parlamentares federais pagas (CGU)"),
     ("prefeitura_cargos", None, "Servidores e vínculos por cargo"),
     ("inep_escola", "creche", "Matrículas em creche"),

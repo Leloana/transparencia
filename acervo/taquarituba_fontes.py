@@ -22,6 +22,8 @@ from .novas_fontes import (
     _ler_xlsx_zip,
     baixar_url,
     data_iso,
+    data_plausivel,
+    data_recusada,
     limpar_texto,
     numerar_repetidas,
     paginar_pncp,
@@ -86,7 +88,9 @@ class PrefeituraConcursos(_DadosAbertosSP):
             num = limpar_texto(str(r.get("numero") or ""))
             obj = limpar_texto(r.get("objeto"))
             resumo = limpar_texto(r.get("resumo"))
-            data = data_iso(r.get("data_abertura") or r.get("data_acolhimento") or r.get("data_cadastro")) or f"{ano}-01-01"
+            datas = (r.get("data_abertura"), r.get("data_acolhimento"), r.get("data_cadastro"))
+            # Sem data utilizável, o edital fica no primeiro dia do ano do escopo consultado.
+            data = data_plausivel(*datas) or data_plausivel(f"{ano}-01-01") or f"{escopo}-01-01"
             d = {
                 "data": data,
                 "ano": ano,
@@ -102,6 +106,8 @@ class PrefeituraConcursos(_DadosAbertosSP):
                 "titulo": f"{cat} {num}/{ano} · {obj or ''}".strip(" ·"),
                 "link": f"{self.base_url}/concursos",
             }
+            if recusada := data_recusada(data, *datas):
+                d["data_invalida_na_origem"] = recusada
             itens.append((f"{ano}-conc-{cid}", d))
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
 
@@ -376,75 +382,100 @@ class CamaraProposicoes:
 
 # ---------------------------------------------------------------- TCE-SP IEG-M
 
+_CACHE_IEGM = {}
+
+
 class TCEIegm:
-    """Índice de Efetividade da Gestão Municipal (IEG-M) do TCE-SP para Taquarituba."""
+    """Índice de Efetividade da Gestão Municipal (IEG-M) do TCE-SP, uma faixa por dimensão e exercício."""
 
     ibge = IBGE_TAQUARITUBA
+    municipio = "Taquarituba"
     id = "tce_iegm"
     nome = "Índice de Efetividade da Gestão Municipal (IEG-M / TCE-SP)"
-    descricao = "Faixas de conceito geral e sete dimensões setoriais (i-Plan, i-Fiscal, i-Educ, i-Saúde, i-Amb, i-Cidade, i-Gov TI)."
+    descricao = ("Faixas de conceito geral e sete dimensões setoriais (i-Plan, i-Fiscal, i-Educ, i-Saúde, i-Amb, "
+                 "i-Cidade, i-Gov TI) por exercício avaliado, desde 2014. A data é o fim do exercício avaliado.")
     publicador = "Tribunal de Contas do Estado de São Paulo (TCE-SP)"
     periodicidade = "Anual"
     url_mapa = "https://iegm.tce.sp.gov.br/"
+    # Consulta usada pelo próprio painel público (botão de exportar as faixas de todos os municípios),
+    # com o acesso anônimo que o painel aplica a qualquer visitante.
+    url_dados = ("https://painel.tce.sp.gov.br/pentaho/plugin/cda/api/doQuery?path=/public/ieg_m/iegm.cda"
+                 "&dataAccessId=faixaTodosMunicipiosPeriodo&parampExercicio_mapa={ano}&parampRegiao=-1"
+                 "&userid=anony&password=zero")
+    ANO_INICIAL = 2014
 
     NOTAS = {"A": 5, "B+": 4, "B": 3, "C+": 2, "C": 1}
+    # indicador: (coluna na consulta, sigla, nome)
     DIMENSOES = {
-        "iEgm": ("IEG-M Geral", "Índice de Efetividade da Gestão Municipal"),
-        "iPlanejamento": ("i-Plan", "Planejamento"),
-        "iFiscal": ("i-Fiscal", "Gestão Fiscal"),
-        "iEduc": ("i-Educ", "Educação"),
-        "iSaude": ("i-Saúde", "Saúde"),
-        "iAmb": ("i-Amb", "Meio Ambiente"),
-        "iCidade": ("i-Cidade", "Cidades Protegidas"),
-        "iGov": ("i-Gov TI", "Governança em Tecnologia da Informação"),
+        "iEgm": ("iegm", "IEG-M Geral", "Índice de Efetividade da Gestão Municipal"),
+        "iPlanejamento": ("iplanejamento", "i-Plan", "Planejamento"),
+        "iFiscal": ("ifiscal", "i-Fiscal", "Gestão Fiscal"),
+        "iEduc": ("ieduc", "i-Educ", "Educação"),
+        "iSaude": ("isaude", "i-Saúde", "Saúde"),
+        "iAmb": ("iamb", "i-Amb", "Meio Ambiente"),
+        "iCidade": ("icidade", "i-Cidade", "Cidades Protegidas"),
+        "iGov": ("igov", "i-Gov TI", "Governança em Tecnologia da Informação"),
     }
 
     def escopos_padrao(self, hoje, desde=None):
-        return ["atual"]
+        # O exercício avaliado é publicado no ano seguinte. A rotina revisita os três últimos.
+        # A carga histórica traz a série inteira, que é curta (uma consulta por exercício).
+        ini = self.ANO_INICIAL if desde else hoje.year - 3
+        return [str(a) for a in range(ini, hoje.year)]
+
+    def url(self, escopo):
+        return self.url_dados.format(ano=int(escopo))
 
     def baixar(self, escopo):
-        b = baixar_url(self.url_mapa, accept="text/html", timeout=60)
-        txt = b.decode("utf-8", errors="replace")
-        m = re.search(r'\{"properties":\{"id":"' + re.escape(self.ibge) + r'"', txt)
-        if not m:
-            raise ValueError(f"Município {self.ibge} não encontrado no painel IEG-M")
-        reg, _ = json.JSONDecoder().raw_decode(txt, m.start())
-        m_ano = re.search(r"(?:Exerc[ií]cio|Ano(?:\s+base|\s+de\s+refer[eê]ncia)?)\D*(202\d)", txt, re.I)
-        return json.dumps({
-            "ibge": self.ibge,
-            "ano_referencia": int(m_ano.group(1)) if m_ano else dt.date.today().year - 1,
-            "registro": reg,
-        }, ensure_ascii=False).encode("utf-8")
+        url = self.url(escopo)
+        if url not in _CACHE_IEGM:      # a mesma resposta traz os 644 municípios
+            _CACHE_IEGM[url] = baixar_url(url, timeout=90)
+        return _CACHE_IEGM[url]
 
     def limpar(self, escopo, bruto):
-        d = json.loads(bruto.decode("utf-8"))
-        props = (d.get("registro") or {}).get("properties") or {}
-        if str(props.get("id")) != self.ibge:
-            raise ValueError("Código IBGE divergente no IEG-M")
-        ano = int(d.get("ano_referencia") or dt.date.today().year - 1)
+        if not bruto:
+            raise ValueError(f"IEG-M sem resposta para {escopo}")
+        j = json.loads(bruto.decode("utf-8"))
+        colunas = [str(m.get("colName")) for m in j.get("metadata") or []]
+        faltam = {"exercicio_ref", "ano_apuracao", "codigo_municipio"} | {c for c, _, _ in self.DIMENSOES.values()}
+        if not faltam <= set(colunas):
+            raise ValueError("Formato inesperado na consulta do IEG-M")
+        linhas = [dict(zip(colunas, r)) for r in j.get("resultset") or []]
+        if not linhas:
+            # Exercício ainda não publicado: os dois últimos podem estar vazios sem ser erro.
+            if int(escopo) >= dt.date.today().year - 2:
+                return []
+            raise ValueError(f"IEG-M sem municípios no exercício {escopo}")
+        minhas = [r for r in linhas if str(r["codigo_municipio"]) == self.ibge]
+        if len(minhas) != 1:
+            raise ValueError(f"Município {self.ibge} ausente ou repetido no IEG-M {escopo}")
+        r = minhas[0]
+        ano = int(escopo)
+        if r["exercicio_ref"] != ano:
+            raise ValueError("Exercício divergente no IEG-M")
         itens = []
-        for pref, (sigla, nome) in self.DIMENSOES.items():
-            conceito = None
-            for k, val in props.items():
-                if k.startswith(pref + "-") and isinstance(val, list) and val and isinstance(val[0], list):
-                    conceito = str(val[0][1]).strip()
-                    break
+        for pref, (coluna, sigla, nome) in self.DIMENSOES.items():
+            conceito = limpar_texto(r.get(coluna))
             if not conceito:
                 continue
-            medida = self.NOTAS.get(conceito)
+            if conceito not in self.NOTAS:
+                raise ValueError(f"Faixa desconhecida no IEG-M: {conceito}")
             itens.append((f"{ano}-{pref}", {
                 "data": f"{ano}-12-31",
                 "ano": ano,
+                "ano_apuracao": r["ano_apuracao"],
                 "indicador": pref,
                 "conta": f"{sigla} · {nome}",
                 "conceito": conceito,
-                "medida": medida,
+                "medida": self.NOTAS[conceito],
                 "unidade": "faixa (1=C .. 5=A)",
                 "valor": None,
                 "orgao": self.publicador,
                 "pessoa": None,
                 "titulo": f"{ano} · {sigla} ({nome}) · Conceito {conceito}",
-                "link": self.url_mapa,
+                # O mapa da página inicial do painel mostra só 2020. A origem conferível é a consulta do exercício.
+                "painel": self.url_mapa,
+                "link": self.url(escopo),
             }))
         if not itens:
             raise ValueError("Nenhuma dimensão IEG-M extraída")
@@ -457,6 +488,7 @@ class SinisaDrenagem:
     """Indicadores de drenagem e manejo das águas pluviais urbanas (SINISA)."""
 
     ibge = IBGE_TAQUARITUBA
+    municipio = "Taquarituba"
     id = "sinisa_drenagem"
     nome = "Drenagem e manejo de águas pluviais (SINISA)"
     descricao = "Pavimentação urbana, redes pluviais, canais, despesas e risco de inundação (SINISA Águas Pluviais)."
@@ -499,7 +531,7 @@ class SinisaDrenagem:
         if str(valores.get("A")) != self.ibge:
             raise ValueError("Município divergente no SINISA Drenagem")
         ano = int(j["ano"])
-        prestador = limpar_texto(valores.get("G")) or "Município de Taquarituba"
+        prestador = limpar_texto(valores.get("G")) or f"Município de {self.municipio}"
         itens = []
         for col, cod in j["codigos"].items():
             if not isinstance(cod, str) or not re.fullmatch(r"I[A-Z]{2}\d{4}", cod):
@@ -529,6 +561,7 @@ class FNDEPnate:
 
     ibge = IBGE_TAQUARITUBA
     municipio = "Taquarituba"
+    detalhar = True     # False guarda só o total do ano (usado nos municípios vizinhos)
     id = "fnde_pnate"
     nome = "Repasses do FNDE para transporte escolar (PNATE)"
     descricao = "Ordens bancárias e total anual do Programa Nacional de Apoio ao Transporte do Escolar (PNATE)."
@@ -591,7 +624,7 @@ class FNDEPnate:
             "titulo": f"PNATE · parcela {o['parcela']} · OB {o['ordem']}",
             "link": "https://www.fnde.gov.br/pls/simad/internet_fnde.LIBERACOES_01_PC",
         }) for o in ordens]
-        return itens + numerar_repetidas(sorted(det, key=lambda x: x[0]))
+        return itens + numerar_repetidas(sorted(det, key=lambda x: x[0])) if self.detalhar else itens
 
 
 # ---------------------------------------------------------------- MDS Proteção Social (CadÚnico, Bolsa Família, BPC)
@@ -600,6 +633,7 @@ class MDSProtecaoSocial:
     """Séries mensais do CadÚnico, Bolsa Família e BPC e equipamentos SUAS em Taquarituba."""
 
     ibge = IBGE_TAQUARITUBA
+    municipio = "Taquarituba"
     id = "mds_protecao"
     nome = "Proteção Social · CadÚnico, Bolsa Família, BPC e SUAS"
     descricao = "Famílias no CadÚnico, beneficiários do Bolsa Família e BPC, e unidades socioassistenciais (MDS SAGI)."
@@ -703,6 +737,7 @@ class IBGEDemografia:
     """Estrutura demográfica de Taquarituba no Censo 2022 (urbano/rural, cor/raça, alfabetização, pirâmide)."""
 
     ibge = IBGE_TAQUARITUBA
+    municipio = "Taquarituba"
     id = "ibge_demografia"
     nome = "Demografia de Taquarituba (Censo 2022 · IBGE)"
     descricao = "População urbana/rural, cor ou raça, alfabetização (15+) e pirâmide etária quinquenal do Censo 2022."
@@ -710,18 +745,21 @@ class IBGEDemografia:
     periodicidade = "Censitária"
 
     URLS = {
-        "urbano_rural": "https://servicodados.ibge.gov.br/api/v3/agregados/9923/periodos/2022/variaveis/93?localidades=N6[3553807]&classificacao=1[all]",
-        "cor_raca": "https://servicodados.ibge.gov.br/api/v3/agregados/9605/periodos/2022/variaveis/93?localidades=N6[3553807]&classificacao=86[all]",
-        "alfabetizacao": "https://servicodados.ibge.gov.br/api/v3/agregados/9543/periodos/2022/variaveis/2513?localidades=N6[3553807]",
-        "idade_sexo": "https://servicodados.ibge.gov.br/api/v3/agregados/9514/periodos/2022/variaveis/93?localidades=N6[3553807]&classificacao=2[4,5]|287[all]",
+        "urbano_rural": "https://servicodados.ibge.gov.br/api/v3/agregados/9923/periodos/2022/variaveis/93?localidades=N6[{ibge}]&classificacao=1[all]",
+        "cor_raca": "https://servicodados.ibge.gov.br/api/v3/agregados/9605/periodos/2022/variaveis/93?localidades=N6[{ibge}]&classificacao=86[all]",
+        "alfabetizacao": "https://servicodados.ibge.gov.br/api/v3/agregados/9543/periodos/2022/variaveis/2513?localidades=N6[{ibge}]",
+        "idade_sexo": "https://servicodados.ibge.gov.br/api/v3/agregados/9514/periodos/2022/variaveis/93?localidades=N6[{ibge}]&classificacao=2[4,5]|287[all]",
     }
     _RX_FAIXA = re.compile(r"^(?:\d+ a \d+ anos|100 anos ou mais|Total)$", re.I)
 
     def escopos_padrao(self, hoje, desde=None):
         return list(self.URLS)
 
+    def url(self, escopo):
+        return self.URLS[escopo].format(ibge=self.ibge)
+
     def baixar(self, escopo):
-        return baixar_url(self.URLS[escopo], timeout=45)
+        return baixar_url(self.url(escopo), timeout=45)
 
     def limpar(self, escopo, bruto):
         campo, = json.loads(bruto.decode("utf-8"))
@@ -755,7 +793,7 @@ class IBGEDemografia:
                     "conta": nome, "medida": num, "unidade": unid, "valor": None,
                     "orgao": "IBGE", "pessoa": None,
                     "titulo": f"{ano} · {nome} · {num} {unid}",
-                    "link": self.URLS[escopo],
+                    "link": self.url(escopo),
                 }))
         if not itens:
             raise ValueError(f"Sem dados em {escopo}")
@@ -768,30 +806,39 @@ class IBGEEconomiaAgro:
     """Empresas (CEMPRE), lavouras (PAM) e pecuária (PPM) de Taquarituba via IBGE SIDRA."""
 
     ibge = IBGE_TAQUARITUBA
+    municipio = "Taquarituba"
     id = "ibge_economia"
     nome = "Economia formal e agropecuária de Taquarituba (IBGE)"
-    descricao = "Unidades locais, pessoal ocupado e salários (CEMPRE), produção agrícola (PAM) e rebanhos/leite (PPM)."
+    descricao = ("Unidades locais, pessoal ocupado e salários (CEMPRE), produção agrícola (PAM) e rebanhos/leite (PPM). "
+                 "O CEMPRE tem duas séries que não se emendam: até 2021 e de 2022 em diante.")
     publicador = "IBGE · CEMPRE / PAM / PPM"
     periodicidade = "Anual"
 
     URLS = {
-        "cempre": "https://servicodados.ibge.gov.br/api/v3/agregados/1685/periodos/-6/variaveis/706|707|662|1606?localidades=N6[3553807]",
-        "pam": "https://servicodados.ibge.gov.br/api/v3/agregados/5457/periodos/-5/variaveis/215|216?localidades=N6[3553807]&classificacao=782[all]",
-        "ppm_rebanhos": "https://servicodados.ibge.gov.br/api/v3/agregados/3939/periodos/-5/variaveis/105?localidades=N6[3553807]&classificacao=79[all]",
-        "ppm_animal": "https://servicodados.ibge.gov.br/api/v3/agregados/74/periodos/-5/variaveis/106|215?localidades=N6[3553807]&classificacao=80[all]",
+        "cempre": "https://servicodados.ibge.gov.br/api/v3/agregados/1685/periodos/-6/variaveis/706|707|662|1606?localidades=N6[{ibge}]",
+        # A tabela 1685 termina em 2021. O IBGE publica 2022 em diante na 9509, com outra metodologia
+        # (as unidades locais de Taquarituba vão de 1.319 em 2021 para 2.536 em 2022). Fica em série separada.
+        "cempre_2022": "https://servicodados.ibge.gov.br/api/v3/agregados/9509/periodos/-6/variaveis/706|707|662|1606?localidades=N6[{ibge}]",
+        "pam": "https://servicodados.ibge.gov.br/api/v3/agregados/5457/periodos/-5/variaveis/215|216?localidades=N6[{ibge}]&classificacao=782[all]",
+        "ppm_rebanhos": "https://servicodados.ibge.gov.br/api/v3/agregados/3939/periodos/-5/variaveis/105?localidades=N6[{ibge}]&classificacao=79[all]",
+        "ppm_animal": "https://servicodados.ibge.gov.br/api/v3/agregados/74/periodos/-5/variaveis/106|215?localidades=N6[{ibge}]&classificacao=80[all]",
     }
+    SUFIXO_CONTA = {"cempre_2022": " (série desde 2022, tabela 9509)"}
 
     def escopos_padrao(self, hoje, desde=None):
         return list(self.URLS)
 
+    def url(self, escopo):
+        return self.URLS[escopo].format(ibge=self.ibge)
+
     def baixar(self, escopo):
-        return baixar_url(self.URLS[escopo], timeout=60)
+        return baixar_url(self.url(escopo), timeout=60)
 
     def limpar(self, escopo, bruto):
         itens = []
         for campo in json.loads(bruto.decode("utf-8")):
             vid = campo["id"]
-            var_nome = limpar_texto(campo.get("variavel")) or vid
+            var_nome = (limpar_texto(campo.get("variavel")) or vid) + self.SUFIXO_CONTA.get(escopo, "")
             unid = limpar_texto(campo.get("unidade")) or "unidades"
             for res in campo.get("resultados") or []:
                 classes = res.get("classificacoes") or []
@@ -814,7 +861,7 @@ class IBGEEconomiaAgro:
                         "conta": conta, "medida": num, "unidade": unid, "valor": None,
                         "orgao": "IBGE", "pessoa": None,
                         "titulo": f"{ano} · {conta} · {num} {unid}",
-                        "link": self.URLS[escopo],
+                        "link": self.url(escopo),
                     }))
         if not itens:
             raise ValueError(f"Sem dados econômicos em {escopo}")

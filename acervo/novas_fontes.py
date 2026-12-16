@@ -32,25 +32,53 @@ CNPJ_PREFEITURA = "46634218000107"
 USER_AGENT = "acervo-transparencia/1.0 (coleta de dados abertos)"
 
 
+# Hosts que esgotaram as tentativas respondendo 429 ou 503 nesta fonte. Os pedidos seguintes ao mesmo host
+# fazem uma tentativa só, até um deles dar certo, para uma origem fora do ar não segurar a trava de coleta por horas.
+_HOSTS_EM_LIMITE = set()
+
+
+def liberar_hosts():
+    """Chamado no início de cada fonte: uma origem que falhou numa fonte volta a ter todas as tentativas."""
+    _HOSTS_EM_LIMITE.clear()
+
+
+def espera_limite(retry_after, tentativa):
+    """Segundos de espera quando a origem responde 429 (limite de pedidos).
+    Respeita o cabeçalho Retry-After em segundos, com teto de 2 minutos. Sem ele, espera 20s, 40s, 60s..."""
+    try:
+        return min(120, max(1, int(str(retry_after).strip())))
+    except (TypeError, ValueError):
+        return min(120, 20 * (tentativa + 1))
+
+
 def baixar_url(url, params=None, tentativas=5, timeout=120, accept="application/json"):
     """GET com novas tentativas. Devolve bytes, ou None para 204/404."""
     if params:
         url = url + "?" + urllib.parse.urlencode(params)
-    ultimo = None
+    host = urllib.parse.urlsplit(url).netloc
+    if host in _HOSTS_EM_LIMITE:
+        tentativas = 1
+    ultimo, codigo = None, None
     for i in range(tentativas):
+        espera, codigo = 3 * (i + 1), None
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                if r.status == 204:
-                    return None
-                return r.read()
+                corpo = None if r.status == 204 else r.read()
+            _HOSTS_EM_LIMITE.discard(host)      # respondeu: volta a ter todas as tentativas
+            return corpo
         except urllib.error.HTTPError as e:
             if e.code in (204, 404):
                 return None
-            ultimo = f"HTTP {e.code} em {url}"
+            ultimo, codigo = f"HTTP {e.code} em {url}", e.code
+            if e.code == 429:
+                espera = max(espera, espera_limite(e.headers.get("Retry-After"), i))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             ultimo = f"{type(e).__name__}: {e} em {url}"
-        time.sleep(3 * (i + 1))
+        if i + 1 < tentativas:
+            time.sleep(espera)
+    if codigo in (429, 503):
+        _HOSTS_EM_LIMITE.add(host)
     raise RuntimeError(f"falha ao baixar ({ultimo})")
 
 
@@ -82,6 +110,32 @@ def data_iso(s):
         return None
     s = str(s).strip()
     return s[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", s) else None
+
+
+def data_plausivel(*candidatas, ano_min=1900, hoje=None):
+    """Primeira data válida entre as candidatas, na ordem dada, ou None.
+
+    Os portais municipais trazem datas digitadas à mão com erro (0000-00-00, 1019 por 2019, 2202 por 2022).
+    Só passa data que existe no calendário, de ano_min até o fim do ano seguinte ao atual
+    (sessões de licitação são marcadas com antecedência). Nenhuma data é corrigida ou inventada."""
+    limite = (hoje or dt.date.today()).year + 1
+    for s in candidatas:
+        iso = data_iso(s)
+        if not iso:
+            continue
+        try:
+            ano = dt.date.fromisoformat(iso).year
+        except ValueError:
+            continue
+        if ano_min <= ano <= limite:
+            return iso
+    return None
+
+
+def data_recusada(aceita, *candidatas):
+    """Texto das datas informadas pela origem que não foram aceitas como data do registro, para conferência."""
+    fora = [str(s).strip()[:10] for s in candidatas if s and data_iso(s) != aceita and data_plausivel(s) is None]
+    return ", ".join(dict.fromkeys(fora)) or None
 
 
 def formatar_cnpj(d):
@@ -573,7 +627,7 @@ class DiarioOficial(_DadosAbertosSP):
         itens = []
         for ed in json.loads(bruto.decode("utf-8")):
             num_ed = ed.get("edicao") or ed.get("id")
-            data = data_iso(ed.get("data"))
+            data = data_plausivel(ed.get("data"))
             url_ed = ed.get("url_download") or ed.get("url_leitura")
             materias = ed.get("materias") or []
             if not materias:
@@ -649,8 +703,10 @@ class LicitacoesMunicipais(_DadosAbertosSP):
             proc = r.get("processo")
             cat = limpar_texto(r.get("categoria"))
             obj = limpar_texto(r.get("objeto") or r.get("resumo"))
+            datas = (r.get("data_abertura"), r.get("data_cadastro"), r.get("data_acolhimento"))
+            data = data_plausivel(*datas)
             d = {
-                "data": data_iso(r.get("data_abertura") or r.get("data_cadastro") or r.get("data_acolhimento")),
+                "data": data,
                 "valor": None,
                 "orgao": self.publicador,
                 "pessoa": None,
@@ -664,6 +720,8 @@ class LicitacoesMunicipais(_DadosAbertosSP):
                 "objeto": obj,
                 "link": f"{self.base_url}/licitacao",
             }
+            if recusada := data_recusada(data, *datas):
+                d["data_invalida_na_origem"] = recusada
             itens.append((f"lic-{lid}", d))
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
 
@@ -684,8 +742,9 @@ class LegislacaoMunicipal(_DadosAbertosSP):
             num = r.get("numero")
             ano_r = r.get("ano") or escopo
             ementa = limpar_texto(r.get("descricao"))
+            data = data_plausivel(r.get("data"))
             d = {
-                "data": data_iso(r.get("data")),
+                "data": data,
                 "valor": None,
                 "orgao": self.publicador,
                 "pessoa": None,
@@ -698,6 +757,8 @@ class LegislacaoMunicipal(_DadosAbertosSP):
                 "ementa": ementa,
                 "link": f"{self.base_url}/legislacao/detalhe/{lid}/x",
             }
+            if recusada := data_recusada(data, r.get("data")):
+                d["data_invalida_na_origem"] = recusada
             itens.append((f"leg-{lid}", d))
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
 

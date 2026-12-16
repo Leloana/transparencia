@@ -3,6 +3,8 @@
 # - agenda as coletas, o vigia do site e o deploy automático (atualizar.sh) no crontab do usuário (não precisa de sudo)
 # - reinicia o site para carregar o código novo
 # - na primeira vez, dispara a carga histórica em segundo plano
+# - nas seguintes, dispara a carga histórica só das fontes que ainda não têm nenhuma coleta (fonte nova no código)
+#   e repete os períodos que falharam ao baixar e ainda não foram recuperados
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
@@ -43,4 +45,9 @@ if [ ! -f dados/.carga_inicial ]; then
   echo "primeira instalação: carga histórica desde 2021 em segundo plano (pode levar ~40 min)."
   echo "acompanhe com: tail -f $DIR/dados/logs/coleta.log"
   nohup bash -c "./coletar.sh --desde 2021 && touch dados/.carga_inicial" >/dev/null 2>&1 &
+else
+  # Fonte acrescentada depois da primeira instalação: o cron só traz o período recente, então a carga
+  # histórica dela é feita aqui, junto com os períodos que falharam antes (ex.: limite de pedidos do PNCP).
+  # Se outra coleta estiver rodando, espera na fila. Sem nada a fazer, sai na hora.
+  nohup ./coletar.sh --novas --pendentes --desde 2021 >/dev/null 2>&1 &
 fi

@@ -11,7 +11,7 @@ Levantamento de fontes em 16/12/2026. O universo de dados públicos é aberto. E
 
 Taquarituba é a referência para Itaí, Fartura e Taguaí. Os demais municípios ficam apenas no histórico.
 
-- [ ] Revalidar as consultas de Fartura e Taguaí. Em 16/12/2026 o DATASUS não respondeu. Repetir `python -m acervo.coletar --fontes regiao --escopos consultas` e atualizar o inventário.
+- [x] Consultas de Fartura e Taguaí revalidadas em 16/12/2026, com o DATASUS respondendo: Fartura tem 42 meses desde 2023-04 e Taguaí 54 meses até 2026-06. Os meses que faltam seguem sem dado, não como zero.
 
 ## Ordem sugerida
 
@@ -26,11 +26,11 @@ Cada município tem uma lista própria. O comando `python -m acervo.inventario` 
 
 <!-- cobertura:inicio -->
 
-Posição do banco local até a execução 68. As datas são competências encontradas, não datas de coleta.
+Posição do banco local até a execução 45. As datas são competências encontradas, não datas de coleta.
 
 ### Taquarituba · IBGE 3553807
 
-239.459 registros ativos.
+279.641 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2001, 2002, 2003, 2004, 2005, 2006, 2008, 2009, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2024, 2025, 2026
@@ -47,25 +47,25 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Transferências de capital da União · 2022, 2023
 - [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025, 2026
 - [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025, 2026
-- [x] Arrecadação mensal por rubrica · 58 meses entre 2022-01 e 2026-10
-- [x] Eventos de despesa e fornecedores · 58 meses entre 2022-01 e 2026-10
-- [x] Licitações e compras diretas do PNCP · 36 meses entre 2024-01 e 2026-12
+- [x] Arrecadação mensal por rubrica · 70 meses entre 2021-01 e 2026-10
+- [x] Eventos de despesa e fornecedores · 70 meses entre 2021-01 e 2026-10
+- [x] Licitações e compras diretas do PNCP · 37 meses entre 2022-07 e 2026-12
 - [x] Contratos do PNCP · 33 meses entre 2024-02 e 2026-12
 - [x] Atas de registro de preços do PNCP · 32 meses entre 2024-03 e 2026-12
 - [x] Termos aditivos do PNCP · 7 meses entre 2026-04 e 2026-11
-- [x] Itens e preços unitários do PNCP · 8 meses entre 2025-11 e 2026-12
+- [x] Itens e preços unitários do PNCP · 36 meses entre 2024-01 e 2026-12
 - [x] Diário Oficial Eletrônico · 79 meses entre 2020-06 e 2026-12
 - [x] Licitações no portal municipal · 105 meses entre 2018-05 e 2027-01
-- [x] Leis, decretos e portarias municipais · 87 meses entre 0000-01 e 2026-12
-- [x] Concursos e processos seletivos municipais · 28 meses entre 1019-07 e 2026-08
+- [x] Leis, decretos e portarias municipais · 86 meses entre 2019-04 e 2026-12
+- [x] Concursos e processos seletivos municipais · 27 meses entre 2014-10 e 2026-08
 - [x] Servidores da Câmara Municipal por cargo · 2024, 2025, 2026
-- [x] Câmara Municipal · vereadores, pautas e proposições · 2025, 2026
-- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 2020-12
+- [x] Câmara Municipal · vereadores, pautas e proposições · 2024, 2025, 2026
+- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 11 meses entre 2014-12 e 2024-12
 - [x] CadÚnico, Bolsa Família e BPC (MDS) · 2023, 2024, 2025, 2026
 - [x] Demografia e alfabetização no Censo 2022 · 2022
-- [x] Empresas, emprego e agropecuária (IBGE) · 2016, 2017, 2018, 2019, 2020, 2021
+- [x] Empresas, emprego e agropecuária (IBGE) · 2022, 2023, 2024
 - [x] Emendas parlamentares federais pagas (CGU) · 39 meses entre 2016-11 e 2026-07
-- [x] Servidores e vínculos por cargo · 36 meses entre 2023-12 e 2026-11
+- [x] Servidores e vínculos por cargo · 2023-12, 2024-12, 2025-12, 2026-10, 2026-11
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
 - [x] Matrículas na pré-escola · 2022, 2023, 2024, 2025
 - [x] Matrículas do 1º ao 5º ano municipal · 2022, 2023, 2024, 2025
@@ -77,7 +77,7 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Repasses FNDE para transporte escolar (PNATE) · 2022, 2023, 2024, 2025, 2026
 - [x] Consultas médicas primárias · 57 meses entre 2022-01 e 2026-09
 - [x] Consultas médicas especializadas · 57 meses entre 2022-01 e 2026-09
-- [x] Urgência em atenção especializada · 57 meses entre 2022-01 e 2026-09
+- [x] Urgência em atenção especializada · 54 meses entre 2022-01 e 2026-09
 - [x] Atendimento médico em pronto atendimento · 57 meses entre 2022-01 e 2026-09
 - [x] Estabelecimentos de saúde no CNES · 2026
 - [x] Esgotamento segundo os moradores do Censo · 2022
@@ -95,7 +95,7 @@ Posição do banco local até a execução 68. As datas são competências encon
 
 ### Itaí · IBGE 3521804
 
-2.036 registros ativos.
+4.685 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
@@ -110,25 +110,25 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
 - [x] Transferências de capital da União · 2022, 2023, 2024, 2025
-- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
-- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
-- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
-- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025, 2026
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025, 2026
+- [x] Arrecadação mensal por rubrica · 22 meses entre 2025-01 e 2026-10
+- [x] Eventos de despesa e fornecedores · 22 meses entre 2025-01 e 2026-10
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
 - [ ] Atas de registro de preços do PNCP
 - [ ] Termos aditivos do PNCP
 - [ ] Itens e preços unitários do PNCP
-- [x] Diário Oficial Eletrônico · 12 meses entre 2025-01 e 2025-12
-- [x] Licitações no portal municipal · 60 meses entre 2022-01 e 2202-11
+- [x] Diário Oficial Eletrônico · 79 meses entre 2019-06 e 2025-12
+- [x] Licitações no portal municipal · 90 meses entre 2019-06 e 2026-12
 - [ ] Leis, decretos e portarias municipais
 - [ ] Concursos e processos seletivos municipais
 - [ ] Servidores da Câmara Municipal por cargo
 - [ ] Câmara Municipal · vereadores, pautas e proposições
-- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
-- [ ] CadÚnico, Bolsa Família e BPC (MDS)
-- [ ] Demografia e alfabetização no Censo 2022
-- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 2022-12, 2023-12, 2024-12
+- [x] CadÚnico, Bolsa Família e BPC (MDS) · 2023, 2024, 2025, 2026
+- [x] Demografia e alfabetização no Censo 2022 · 2022
+- [x] Empresas, emprego e agropecuária (IBGE) · 2022, 2023, 2024
 - [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
@@ -139,7 +139,7 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Ideb público do ensino médio · 2023, 2025
 - [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
 - [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
-- [ ] Repasses FNDE para transporte escolar (PNATE)
+- [x] Repasses FNDE para transporte escolar (PNATE) · 2022, 2023, 2024, 2025, 2026
 - [x] Consultas médicas primárias · 46 meses entre 2022-01 e 2026-09
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
@@ -156,11 +156,11 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Coleta domiciliar de resíduos (SINISA) · 2024
 - [x] Coleta seletiva de resíduos (SINISA) · 2024
 - [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
-- [ ] Drenagem e manejo de águas pluviais (SINISA)
+- [x] Drenagem e manejo de águas pluviais (SINISA) · 2024
 
 ### Fartura · IBGE 3515400
 
-467 registros ativos.
+1.650 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
@@ -175,10 +175,10 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
 - [x] Transferências de capital da União · 2023, 2024, 2025
-- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
-- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
-- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
-- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025, 2026
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025, 2026
+- [x] Arrecadação mensal por rubrica · 22 meses entre 2025-01 e 2026-10
+- [x] Eventos de despesa e fornecedores · 22 meses entre 2025-01 e 2026-10
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
 - [ ] Atas de registro de preços do PNCP
@@ -190,10 +190,10 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [ ] Concursos e processos seletivos municipais
 - [ ] Servidores da Câmara Municipal por cargo
 - [ ] Câmara Municipal · vereadores, pautas e proposições
-- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
-- [ ] CadÚnico, Bolsa Família e BPC (MDS)
-- [ ] Demografia e alfabetização no Censo 2022
-- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 2022-12, 2023-12, 2024-12
+- [x] CadÚnico, Bolsa Família e BPC (MDS) · 2023, 2024, 2025, 2026
+- [x] Demografia e alfabetização no Censo 2022 · 2022
+- [x] Empresas, emprego e agropecuária (IBGE) · 2022, 2023, 2024
 - [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
@@ -204,8 +204,8 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Ideb público do ensino médio · 2023, 2025
 - [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
 - [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
-- [ ] Repasses FNDE para transporte escolar (PNATE)
-- [ ] Consultas médicas primárias
+- [x] Repasses FNDE para transporte escolar (PNATE) · 2022, 2023, 2024, 2025, 2026
+- [x] Consultas médicas primárias · 42 meses entre 2023-04 e 2026-09
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
 - [ ] Atendimento médico em pronto atendimento
@@ -221,11 +221,11 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Coleta domiciliar de resíduos (SINISA) · 2024
 - [x] Coleta seletiva de resíduos (SINISA) · 2024
 - [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
-- [ ] Drenagem e manejo de águas pluviais (SINISA)
+- [x] Drenagem e manejo de águas pluviais (SINISA) · 2024
 
 ### Taguaí · IBGE 3553005
 
-493 registros ativos.
+1.685 registros ativos.
 
 - [x] População do Censo · 2022
 - [x] Estimativas populacionais · 2024, 2025, 2026
@@ -240,10 +240,10 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Transferências correntes do SUS · 2022, 2023, 2024, 2025
 - [x] Transferências correntes do FNDE · 2022, 2023, 2024, 2025
 - [x] Transferências de capital da União · 2023, 2024, 2025
-- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025
-- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025
-- [x] Arrecadação mensal por rubrica · 12 meses entre 2025-01 e 2025-12
-- [x] Eventos de despesa e fornecedores · 12 meses entre 2025-01 e 2025-12
+- [x] Despesa com pessoal LRF e dívida (RGF) · 2022, 2023, 2024, 2025, 2026
+- [x] Orçamento previsto e executado (RREO) · 2022, 2023, 2024, 2025, 2026
+- [x] Arrecadação mensal por rubrica · 22 meses entre 2025-01 e 2026-10
+- [x] Eventos de despesa e fornecedores · 22 meses entre 2025-01 e 2026-10
 - [ ] Licitações e compras diretas do PNCP
 - [ ] Contratos do PNCP
 - [ ] Atas de registro de preços do PNCP
@@ -255,10 +255,10 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [ ] Concursos e processos seletivos municipais
 - [ ] Servidores da Câmara Municipal por cargo
 - [ ] Câmara Municipal · vereadores, pautas e proposições
-- [ ] Índice de Efetividade da Gestão (IEG-M / TCE-SP)
-- [ ] CadÚnico, Bolsa Família e BPC (MDS)
-- [ ] Demografia e alfabetização no Censo 2022
-- [ ] Empresas, emprego e agropecuária (IBGE)
+- [x] Índice de Efetividade da Gestão (IEG-M / TCE-SP) · 2022-12, 2023-12, 2024-12
+- [x] CadÚnico, Bolsa Família e BPC (MDS) · 2023, 2024, 2025, 2026
+- [x] Demografia e alfabetização no Censo 2022 · 2022
+- [x] Empresas, emprego e agropecuária (IBGE) · 2022, 2023, 2024
 - [x] Emendas parlamentares federais pagas (CGU) · 2022-12, 2023-12, 2024-12, 2025-12, 2026-12
 - [ ] Servidores e vínculos por cargo
 - [x] Matrículas em creche · 2022, 2023, 2024, 2025
@@ -269,8 +269,8 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Ideb público do ensino médio · 2023, 2025
 - [x] Docentes municipais (infantil/1º-5º) e ensino médio · 2022, 2023, 2024, 2025
 - [x] Repasses FNDE para alimentação escolar (PNAE) · 2022, 2023, 2024, 2025, 2026
-- [ ] Repasses FNDE para transporte escolar (PNATE)
-- [ ] Consultas médicas primárias
+- [x] Repasses FNDE para transporte escolar (PNATE) · 2022, 2023, 2024, 2025, 2026
+- [x] Consultas médicas primárias · 54 meses entre 2022-01 e 2026-06
 - [ ] Consultas médicas especializadas
 - [ ] Urgência em atenção especializada
 - [ ] Atendimento médico em pronto atendimento
@@ -286,7 +286,7 @@ Posição do banco local até a execução 68. As datas são competências encon
 - [x] Coleta domiciliar de resíduos (SINISA) · 2024
 - [x] Coleta seletiva de resíduos (SINISA) · 2024
 - [x] Despesa de manejo de resíduos por habitante (SINISA) · 2024
-- [ ] Drenagem e manejo de águas pluviais (SINISA)
+- [x] Drenagem e manejo de águas pluviais (SINISA) · 2024
 
 <!-- cobertura:fim -->
 
@@ -337,6 +337,13 @@ Os arquivos abaixo estão no projeto vizinho `../taquarituba-analise/`. Cada cai
   - **Inep & FNDE**: `inep_escola` expandido com Ensino Médio (`5913`), Ideb público finais (`78192`) e médio (`78197`), além dos IDs-folha de docentes (`77889`, `5925`, `77997`, `5934`) e escolas (`77895`, `5946`, `78053`, `5955`); `fnde_pnae` integrado para 2022–2026 nos 4 municípios.
   - **TCE-SP, IEG-M e Câmara (scrapers + APIs)**: integrados IEG-M (`tce_iegm`: geral `C+`, `i-Fiscal B+`, `i-Educ B`, `i-Saúde B`), folha agregada da Câmara (`camara_cargos`: `2024–2026`), scraper HTML da Câmara (`camara_proposicoes`: `426` registros em `2025–2026`) e `tce_despesas` histórico de Taquarituba `2022–2024` (`126.425` eventos). Obras paralisadas seguem sem JSON aberto direto.
   - **Proteção social, demografia, agropecuária e PNCP unitário**: integrados `mds_protecao` (`838` registros `2022–2026`), `ibge_demografia` (`53` indicadores do Censo 2022), `ibge_economia` (`242` indicadores CEMPRE/PAM/PPM), `prefeitura_concursos` (`35` editais `2014–2026`), `fnde_pnate` (`85` liberações `2022–2026`), `sinisa_drenagem` (`21` indicadores `2024`) e `pncp_itens` (`1.344` itens unitários em `2025–2026`).
+
+- **Revisão de 16/12/2026 (segunda passada)**:
+  - **IEG-M**: o coletor lia o mapa da página inicial do painel, que está congelado no exercício 2020. Passou a usar a consulta JSON do próprio painel por exercício (`2014–2024` publicados), para os 4 municípios.
+  - **CEMPRE**: a tabela 1685 termina em 2021. A série de `2022–2024` está na tabela 9509 e entra como `cempre_2022_*`, separada por mudança de metodologia do IBGE.
+  - **Vizinhos**: `tce_iegm`, `sinisa_drenagem`, `fnde_pnate`, `mds_protecao`, `ibge_demografia` e `ibge_economia` passaram a ser coletados também para Itaí, Fartura e Taguaí pela fonte `regiao` (exercícios de 2022 em diante). Ainda não aparecem na página `/regiao`.
+  - **Datas inválidas dos portais municipais** (`0000-00-00`, ano 1019, ano 2202) deixaram de virar data do registro. O valor recusado fica em `data_invalida_na_origem`.
+  - **Servidor público**: fonte nova passa a receber carga histórica no deploy (`coletar.sh --novas`). Períodos que falharem ao baixar (ex.: limite de pedidos do PNCP) são repetidos no deploy seguinte (`coletar.sh --pendentes`, até 3 tentativas no total). Os itens do PNCP dependem das licitações já gravadas: depois de recuperar um ano de `pncp_licitacoes`, rodar `./coletar.sh --fontes pncp_itens --desde <ano>`, que refaz de `<ano>` até hoje (a fonte começa em 2023).
 
 ## Itaí
 
@@ -391,7 +398,7 @@ Estas são oportunidades para os quatro municípios. A existência de uma plataf
 ### Orçamento, fiscalização e compras
 
 - [x] [Siconfi](https://apidatalake.tesouro.gov.br/docs/siconfi/) · receita corrente líquida, dívida consolidada, despesa com pessoal por Poder, disponibilidade de caixa, restos a pagar e resultados fiscais (`tesouro_fiscal` integrado para os 4 municípios).
-- [x] [TCE-SP](https://www.transparencia.tce.sp.gov.br/conjunto-de-dados) e [IEG-M](https://iegm.tce.sp.gov.br/) · receitas e despesas completas de `2022–2026` e notas do IEG-M (`tce_iegm`) integradas para Taquarituba. Pendentes pareceres completos, julgamentos pela Câmara e alertas de execução.
+- [x] [TCE-SP](https://www.transparencia.tce.sp.gov.br/conjunto-de-dados) e [IEG-M](https://iegm.tce.sp.gov.br/) · receitas e despesas completas de `2022–2026` para Taquarituba e faixas do IEG-M (`tce_iegm`, exercícios `2014–2024`) para os 4 municípios. Pendentes pareceres completos, julgamentos pela Câmara e alertas de execução.
 - [ ] [Obras atrasadas ou paralisadas](https://www.tce.sp.gov.br/informacoes-sobre-obras-paralisadas-e-ou-atrasadas) · endereço, fase, motivo da paralisação, medição, prazo inicial e revisado, pagamentos e situação atual.
 - [x] [Portal da Transparência / CGU](https://portaldatransparencia.gov.br/download-de-dados) · emendas federais pagas por autor e favorecido integradas via `cgu_emendas`. Pendente integrar convênios e transferências voluntárias do Transferegov.
 - [x] [PNCP](https://pncp.gov.br/) · compras, contratos, atas, aditivos e itens unitários (`pncp_itens`, `1.344` itens em `2025–2026`) integrados para Taquarituba. Pendente estender itens para todo o histórico `2024–2025` e plano anual de contratações.

@@ -4,6 +4,8 @@ Uso (de dentro da pasta transparencia/):
   python3 -m acervo.coletar                       # todas as fontes, período recente
   python3 -m acervo.coletar --fontes pncp_contratos,pncp_licitacoes
   python3 -m acervo.coletar --desde 2021          # carga histórica
+  python3 -m acervo.coletar --novas --desde 2021  # carga histórica só das fontes que nunca foram coletadas
+  python3 -m acervo.coletar --pendentes           # repete os períodos que falharam e ainda não foram recuperados
   python3 -m acervo.coletar --verificar           # confere a cadeia de auditoria
 """
 import argparse
@@ -16,6 +18,7 @@ import traceback
 from . import banco
 from .banco import canonico, sha256
 from .fontes import FONTES, VIZINHOS, sem_acento
+from .novas_fontes import liberar_hosts
 
 # Proteções contra a origem devolver dados incompletos (instabilidade, página faltando)
 LIMITE_REMOCAO = 0.5   # não marca removidos se mais da metade do escopo sumiu de uma vez
@@ -26,8 +29,9 @@ def agora():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def travar():
-    """Impede duas coletas ao mesmo tempo (só no Linux; no Windows segue sem trava)."""
+def travar(esperar=False):
+    """Impede duas coletas ao mesmo tempo (só no Linux; no Windows segue sem trava).
+    Com esperar=True aguarda a coleta em andamento terminar, em vez de desistir."""
     try:
         import fcntl
     except ImportError:
@@ -37,9 +41,18 @@ def travar():
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print("Outra coleta está rodando; saindo.")
-        sys.exit(0)
+        if not esperar:
+            print("Outra coleta está rodando; saindo.")
+            sys.exit(0)
+        print("Outra coleta está rodando; aguardando terminar.", flush=True)
+        fcntl.flock(f, fcntl.LOCK_EX)
     return f
+
+
+def fontes_sem_coleta(con, ids):
+    """Das fontes pedidas, as que ainda não têm nenhuma coleta concluída (ok, parcial ou alerta)."""
+    feitas = {r[0] for r in con.execute("SELECT DISTINCT fonte FROM execucoes WHERE status IN ('ok','parcial','alerta')")}
+    return [i for i in ids if i not in feitas]
 
 
 def guardar_bruto(inicio, fonte_id, escopo, bruto):
@@ -49,6 +62,31 @@ def guardar_bruto(inicio, fonte_id, escopo, bruto):
     arq.parent.mkdir(parents=True, exist_ok=True)
     arq.write_bytes(gzip.compress(bruto, mtime=0))
     return {"arquivo": rel, "escopo": escopo, "bytes": len(bruto), "sha256": sha256(arq.read_bytes())}
+
+
+MAX_REPETICOES = 3   # um período que falha seguidas vezes deixa de ser repetido sozinho
+
+
+def escopos_pendentes(con, fonte_id):
+    """Períodos desta fonte que falharam ao baixar e não foram coletados com sucesso depois.
+
+    Lê o registro de coletas na ordem: uma falha marca o período, um sucesso posterior desmarca.
+    A coleta de rotina só pede o período recente, então um ano que falhou na carga histórica ficaria faltando."""
+    falhas = {}
+    for escopos, mensagem in con.execute(
+            "SELECT escopos, mensagem FROM execucoes WHERE fonte=? AND status != 'rodando' ORDER BY id", (fonte_id,)):
+        pedidos = json.loads(escopos)
+        com_erro = set()
+        for linha in (mensagem or "").split("\n"):
+            escopo, sep, resto = linha.partition(": ")
+            if sep and escopo in pedidos and "remoção não aplicada por segurança" not in resto:
+                com_erro.add(escopo)
+        for e in pedidos:
+            if e in com_erro:
+                falhas[e] = falhas.get(e, 0) + 1
+            else:
+                falhas.pop(e, None)
+    return [e for e, n in falhas.items() if n < MAX_REPETICOES]
 
 
 def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
@@ -102,6 +140,7 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
 
 def executar_fonte(con, fonte, escopos):
     inicio = agora()
+    liberar_hosts()
     baixados, avisos, erros = [], [], []
     for escopo in escopos:          # baixa tudo antes de abrir a transação
         try:
@@ -145,6 +184,11 @@ def main():
     ap.add_argument("--fontes", help="ids separados por vírgula: " + ", ".join(FONTES))
     ap.add_argument("--desde", type=int, help="ano inicial para carga histórica")
     ap.add_argument("--escopos", help="escopos exatos, separados por vírgula (ex.: 2026-10 ou 2026)")
+    ap.add_argument("--novas", action="store_true",
+                    help="só as fontes que nunca tiveram coleta concluída; espera a coleta em andamento terminar")
+    ap.add_argument("--pendentes", action="store_true",
+                    help="repete os períodos que falharam ao baixar e não foram recuperados depois; "
+                         "espera a coleta em andamento terminar")
     ap.add_argument("--verificar", action="store_true", help="só confere a cadeia de auditoria")
     a = ap.parse_args()
 
@@ -153,16 +197,36 @@ def main():
         print(json.dumps(r, ensure_ascii=False, indent=2))
         sys.exit(0 if r["ok"] else 1)
 
-    trava = travar()  # noqa: F841 (mantida aberta até o fim)
+    ids = [i.strip() for i in a.fontes.split(",")] if a.fontes else list(FONTES)
+    desconhecidas = [i for i in ids if i not in FONTES]
+    if desconhecidas:
+        ap.error("fonte desconhecida: " + ", ".join(desconhecidas))
+    if a.escopos and (a.novas or a.pendentes):
+        ap.error("--escopos não combina com --novas nem --pendentes")
+    trava = travar(esperar=a.novas or a.pendentes)  # noqa: F841 (mantida aberta até o fim)
     con = banco.conectar()
-    ids = a.fontes.split(",") if a.fontes else list(FONTES)
     hoje = dt.date.today()
+    if a.novas or a.pendentes:
+        # Só depois de obter a trava: a coleta que estava rodando pode ter resolvido parte do trabalho.
+        novas = set(fontes_sem_coleta(con, ids))
+        plano = []
+        for fid in ids:
+            if fid in novas and a.novas:
+                plano.append((fid, None))       # carga completa da fonte
+            elif a.pendentes and (pend := escopos_pendentes(con, fid)):
+                plano.append((fid, pend))
+        if not plano:
+            print(f"[{agora()}] nenhuma fonte nova nem período pendente")
+            return
+    else:
+        plano = [(fid, a.escopos.split(",") if a.escopos else None) for fid in ids]
+    ids = [fid for fid, _ in plano]
     falhas = 0
-    print(f"[{agora()}] coleta iniciada: {', '.join(ids)}")
-    for fid in ids:
-        fonte = FONTES[fid.strip()]
-        escopos = a.escopos.split(",") if a.escopos else fonte.escopos_padrao(hoje, a.desde)
-        if executar_fonte(con, fonte, escopos) == "erro":
+    print(f"[{agora()}] coleta iniciada: {', '.join(ids)}", flush=True)
+    for fid, escopos in plano:
+        fonte = FONTES[fid]
+        # Os períodos padrão são calculados na vez de cada fonte (algumas consultam a origem para isso).
+        if executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde)) == "erro":
             falhas += 1
     print(f"[{agora()}] coleta terminada")
     sys.exit(1 if falhas == len(ids) else 0)
