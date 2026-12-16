@@ -161,18 +161,40 @@ def numerar_repetidas(itens):
     return saida
 
 
-def paginar_pncp(endpoint, params):
-    base = "https://pncp.gov.br/api/consulta/v1"
-    out, pag = [], 1
+def sem_repetidas(itens, nome="item"):
+    """Para origens com identificador único (PNCP, Câmara): a mesma linha vinda duas vezes, por sobreposição
+    de páginas, conta uma vez só. Mesmo identificador com conteúdo diferente é erro: o período não é gravado
+    e a coleta anterior continua valendo. (Fontes sem identificador, como o TCE, continuam usando
+    numerar_repetidas, porque lá duas linhas iguais podem ser dois lançamentos.)"""
+    vistos, saida = {}, []
+    for chave, dados in itens:
+        if chave in vistos:
+            if vistos[chave] != dados:
+                raise ValueError(f"{nome} {chave} veio duas vezes com conteúdo diferente (paginação instável?)")
+            continue
+        vistos[chave] = dados
+        saida.append((chave, dados))
+    return saida
+
+
+def paginar_pncp(endpoint, params, base="https://pncp.gov.br/api/consulta/v1"):
+    """Todas as páginas de uma consulta do PNCP. Confere a quantidade com o totalRegistros anunciado
+    pela própria API: página que falta ou que vem repetida vira erro, não período incompleto gravado."""
+    out, pag, anunciado = [], 1, None
     while True:
         b = baixar_url(f"{base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50})
         if not b:
             break
         j = json.loads(b.decode("utf-8"))
+        if anunciado is None and isinstance(j.get("totalRegistros"), int):
+            anunciado = j["totalRegistros"]
         out += j.get("data") or []
         if not j.get("data") or j.get("paginasRestantes", 0) == 0:
             break
         pag += 1
+    if anunciado is not None and len(out) != anunciado:
+        raise ValueError(f"PNCP anunciou {anunciado} registros em {endpoint} e entregou {len(out)}; "
+                         f"consulta incompleta não é gravada")
     return out
 
 
@@ -479,7 +501,7 @@ class PNCPAtas:
                 "link": f"https://pncp.gov.br/app/atas/{CNPJ_PREFEITURA}/{ano_ata or escopo}",
             }
             itens.append((ctrl, d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return sem_repetidas(sorted(itens, key=lambda x: x[0]), "ata")
 
 
 class PNCPAditivos:
@@ -566,7 +588,7 @@ class PNCPAditivos:
                 "link": f"https://pncp.gov.br/app/contratos/{CNPJ_PREFEITURA}/{t.get('_ano_contrato')}/{t.get('_seq_contrato')}",
             }
             itens.append((f"{ctrl}#T{seq_t}", d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return sem_repetidas(sorted(itens, key=lambda x: x[0]), "termo aditivo")
 
 
 # ---------------------------------------------------------------- Portais Municipais (Dados Abertos)
@@ -1246,6 +1268,36 @@ _MESES_FNDE = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6,
                "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
 
 
+def ordens_fnde(txt, celula=None):
+    """Linhas de liberação (ordens bancárias) da consulta de liberações do FNDE.
+
+    Toda linha com cara de liberação (5 colunas ou mais, primeira coluna dd/mmm/aaaa) precisa ser lida
+    por inteiro: mês desconhecido, data impossível ou valor ilegível recusam o período todo, em vez de a
+    linha sumir em silêncio e o total do ano ficar menor."""
+    celula = celula or (lambda x: html.unescape(re.sub(r"<[^>]+>", "", x)).strip())
+    ordens, recusadas = [], []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", txt, re.S | re.I):
+        c = [celula(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
+        if len(c) < 5 or not re.match(r"\s*\d{1,2}/[^/\s]{3}/\d{4}\s*$", c[0] or ""):
+            continue
+        d, m, y = c[0].strip().split("/")
+        mes = _MESES_FNDE.get(m.upper())
+        val = valor_br(c[2])
+        try:
+            data = dt.date(int(y), mes, int(d)).isoformat() if mes else None
+        except ValueError:
+            data = None
+        if data is None or val is None:
+            recusadas.append(f"{c[0]} / {c[2]}")
+            continue
+        ordens.append({"data": data, "ordem": limpar_texto(c[1]), "valor": val,
+                       "parcela": limpar_texto(c[3]), "modalidade": limpar_texto(c[4]) or ""})
+    if recusadas:
+        raise ValueError(f"{len(recusadas)} de {len(recusadas) + len(ordens)} liberações do FNDE com data ou valor "
+                         f"ilegível ({'; '.join(recusadas[:3])}); período não gravado para o total não ficar menor")
+    return ordens
+
+
 def _etapa_pnae(txt):
     t = txt.upper()
     for chave, nome in [("MAIS EDUCA", "Mais Educação"), ("CRECHE", "Creche"), ("PR", "Pré-escola"),
@@ -1292,24 +1344,10 @@ class FNDEPnae:
         txt = bruto.decode("latin-1", errors="replace")
         ordens = []
         por_etapa = defaultdict(float)
-        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", txt, re.S | re.I):
-            c = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
-            if len(c) >= 5 and re.match(r"\d{2}/[A-Z]{3}/\d{4}", c[0]):
-                d, m, y = c[0].split("/")
-                val = valor_br(c[2])
-                if val is None or m not in _MESES_FNDE:
-                    continue
-                mod = limpar_texto(c[4]) or ""
-                et = _etapa_pnae(mod)
-                por_etapa[et] += val
-                ordens.append({
-                    "data": f"{y}-{_MESES_FNDE[m]:02d}-{d}",
-                    "ordem": limpar_texto(c[1]),
-                    "valor": val,
-                    "parcela": limpar_texto(c[3]),
-                    "modalidade_fnde": mod,
-                    "etapa": et,
-                })
+        for o in ordens_fnde(txt):
+            et = _etapa_pnae(o["modalidade"])
+            por_etapa[et] += o["valor"]
+            ordens.append({**o, "modalidade_fnde": o["modalidade"], "etapa": et})
         if not ordens:
             if int(escopo) >= dt.date.today().year:
                 return []

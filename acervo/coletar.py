@@ -13,16 +13,30 @@ import datetime as dt
 import gzip
 import json
 import sys
+import time
 import traceback
 
 from . import banco
 from .banco import canonico, sha256
 from .fontes import FONTES, VIZINHOS, sem_acento
 from .novas_fontes import liberar_hosts
+from .privacidade import mascarar_obj
 
-# Proteções contra a origem devolver dados incompletos (instabilidade, página faltando)
-LIMITE_REMOCAO = 0.5   # não marca removidos se mais da metade do escopo sumiu de uma vez
-MIN_PARA_LIMITE = 10
+# Proteções contra a origem devolver dados incompletos (instabilidade, página faltando, formato novo).
+# Valem para qualquer tamanho de período: antes havia um mínimo de 10 itens, que deixava sem proteção
+# as fontes pequenas (SINISA, IEG-M, obras, séries regionais).
+LIMITE_REMOCAO = 0.5    # recusa o período se metade ou mais dos itens ativos sumiu de uma vez
+MIN_ATIVOS = 2          # com 1 item ativo não há "metade": a troca de um item só passa
+LIMITE_CAMPOS = 0.5     # recusa se mais da metade dos itens conhecidos perdeu um campo preenchido
+MIN_COMUNS_CAMPOS = 3   # mínimo de itens em comum para comparar campos
+
+# Códigos de saída de python -m acervo.coletar
+SAIDA_OK = 0            # tudo coletado (ok ou alerta)
+SAIDA_TODAS_FALHARAM = 1
+SAIDA_PARCIAL = 2       # rodou, mas alguma fonte ou período falhou (fica pendente)
+SAIDA_PULADA = 75       # outra coleta segurava a trava: nada foi feito (EX_TEMPFAIL)
+PRAZO_ROTINA_MIN = 120  # prazo por fonte na coleta de rotina; os períodos que sobram ficam pendentes
+MSG_PRAZO = "não tentado: prazo da fonte esgotado"
 
 
 def agora():
@@ -42,8 +56,8 @@ def travar(esperar=False):
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         if not esperar:
-            print("Outra coleta está rodando; saindo.")
-            sys.exit(0)
+            print("Outra coleta está rodando; saindo sem coletar.")
+            sys.exit(SAIDA_PULADA)
         print("Outra coleta está rodando; aguardando terminar.", flush=True)
         fcntl.flock(f, fcntl.LOCK_EX)
     return f
@@ -94,14 +108,17 @@ def escopos_pendentes(con, fonte_id):
     for escopos, mensagem in con.execute(
             "SELECT escopos, mensagem FROM execucoes WHERE fonte=? AND status != 'rodando' ORDER BY id", (fonte_id,)):
         pedidos = json.loads(escopos)
-        com_erro = set()
+        com_erro, sem_tentar = set(), set()
         for linha in (mensagem or "").split("\n"):
             escopo, sep, resto = linha.partition(": ")
-            if sep and escopo in pedidos and "remoção não aplicada por segurança" not in resto:
-                com_erro.add(escopo)
+            if not sep or escopo not in pedidos or "remoção não aplicada por segurança" in resto:
+                continue
+            (sem_tentar if MSG_PRAZO in resto else com_erro).add(escopo)
         for e in pedidos:
             if e in com_erro:
                 falhas[e] = falhas.get(e, 0) + 1
+            elif e in sem_tentar:
+                falhas[e] = falhas.get(e, 0)      # pendente, mas não conta como tentativa
             else:
                 falhas.pop(e, None)
     return [e for e, n in falhas.items() if n < MAX_REPETICOES]
@@ -110,22 +127,32 @@ def escopos_pendentes(con, fonte_id):
 VAZIOS = (None, "", [], {})
 
 
+def ativos_do_escopo(con, fonte_id, escopo):
+    """Itens ativos do período, com os dados da versão atual."""
+    linhas = con.execute(
+        "SELECT r.chave, v.dados FROM registros r JOIN versoes v ON v.hash = r.hash "
+        "WHERE r.fonte = ? AND r.escopo = ? AND r.removido = 0", (fonte_id, escopo)).fetchall()
+    antigos = {c: json.loads(d) for c, d in linhas}
+    # Uma mudança no grupo regional não é uma remoção publicada pelo SUS.
+    if fonte_id == "regiao" and escopo == "consultas":
+        antigos = {c: d for c, d in antigos.items() if c.split("-", 1)[0] in VIZINHOS}
+    return antigos
+
+
 def conferir(con, fonte_id, escopo, itens):
     """Motivo para não gravar a coleta deste período, ou None se ela parece sã.
 
-    Pega o caso em que a origem mudou de formato (site redesenhado, coluna renomeada) e o script
-    continua "funcionando" mas lê lixo. Compara com o que o acervo já tem do mesmo período:
-    - a maioria dos itens conhecidos voltou sem um campo que antes vinha preenchido;
-    - a maioria dos itens conhecidos sumiu e apareceram outros no lugar (a chave mudou de forma).
-    Nos dois casos nada é gravado e a última coleta boa continua valendo. O arquivo bruto fica
-    guardado para diagnóstico. Depois de conferir à mão, --forcar grava assim mesmo."""
+    Roda ANTES de qualquer gravação: se o período é recusado, nada dele é escrito (nem itens novos
+    nem alterações), e a última coleta boa continua inteira. Compara com o que o acervo já tem:
+    - metade ou mais dos itens ativos sumiu (resposta truncada, página faltando) ou foi trocada por
+      outros (a forma da chave mudou);
+    - a maioria dos itens conhecidos voltou sem um campo que antes vinha preenchido (formato mudou).
+    O arquivo bruto fica guardado para diagnóstico. Depois de conferir a origem à mão, --forcar grava."""
     if not itens:
-        return None      # período vazio já é tratado em aplicar(): nada é removido
-    antigos = {r[0]: json.loads(r[1]) for r in con.execute(
-        "SELECT r.chave, v.dados FROM registros r JOIN versoes v ON v.hash = r.hash "
-        "WHERE r.fonte = ? AND r.escopo = ? AND r.removido = 0", (fonte_id, escopo))}
-    if len(antigos) < MIN_PARA_LIMITE:
-        return None
+        return None      # período vazio é tratado em aplicar(): nada é removido
+    antigos = ativos_do_escopo(con, fonte_id, escopo)
+    if not antigos:
+        return None      # período novo: não há com o que comparar
     novos = dict(itens)
     comuns = [c for c in novos if c in antigos]
     campos, com_perda = {}, 0
@@ -134,23 +161,28 @@ def conferir(con, fonte_id, escopo, itens):
         com_perda += bool(perdidos)
         for k in perdidos:
             campos[k] = campos.get(k, 0) + 1
-    if com_perda >= MIN_PARA_LIMITE and com_perda > LIMITE_REMOCAO * len(comuns):
+    if len(comuns) >= MIN_COMUNS_CAMPOS and com_perda > LIMITE_CAMPOS * len(comuns):
         quais = ", ".join(sorted(campos, key=campos.get, reverse=True)[:4])
         return (f"{com_perda} de {len(comuns)} itens conhecidos voltaram sem campos que tinham antes ({quais}); "
                 f"a origem pode ter mudado de formato")
     sumiram, entraram = len(antigos) - len(comuns), len(novos) - len(comuns)
-    if sumiram >= MIN_PARA_LIMITE and sumiram > LIMITE_REMOCAO * len(antigos) and entraram >= MIN_PARA_LIMITE:
-        return (f"{sumiram} de {len(antigos)} itens conhecidos sumiram e {entraram} outros apareceram no lugar; "
-                f"a identificação dos itens na origem pode ter mudado")
+    if len(antigos) >= MIN_ATIVOS and sumiram >= LIMITE_REMOCAO * len(antigos):
+        if entraram and entraram * 2 >= sumiram:
+            return (f"{sumiram} de {len(antigos)} itens conhecidos sumiram e {entraram} outros apareceram no lugar; "
+                    f"a identificação dos itens na origem pode ter mudado")
+        return (f"{sumiram} de {len(antigos)} itens conhecidos não vieram da origem; "
+                f"a resposta pode estar incompleta")
     return None
 
 
 def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
+    """Grava um período já aceito por conferir() (ou forçado). Período vazio nunca remove nada."""
     existentes = {r["chave"]: r for r in con.execute(
         "SELECT id, chave, escopo, hash, removido FROM registros WHERE fonte = ?", (fonte_id,))}
     vistos = set()
     for chave, dados in itens:
         vistos.add(chave)
+        dados = mascarar_obj(dados)     # CPF dentro de nome ou objeto não entra no acervo
         texto = canonico(dados)
         h = sha256(texto)
         con.execute("INSERT OR IGNORE INTO versoes(hash, dados) VALUES (?, ?)", (h, texto))
@@ -183,7 +215,7 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
     sumiram = [r for r in ativos if r["chave"] not in vistos]
     if not sumiram:
         return
-    if not itens or (len(sumiram) >= MIN_PARA_LIMITE and len(sumiram) > LIMITE_REMOCAO * len(ativos)):
+    if not itens:
         avisos.append(f"{escopo}: {len(sumiram)} de {len(ativos)} itens não vieram da origem; "
                       f"remoção não aplicada por segurança (pode ser falha temporária)")
         return
@@ -194,11 +226,18 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
         cont["removidos"] += 1
 
 
-def executar_fonte(con, fonte, escopos, forcar=False):
+def executar_fonte(con, fonte, escopos, forcar=False, prazo=None):
+    """prazo: segundos para esta fonte. Os períodos que não couberem ficam como pendentes, sem contar
+    como falha, para a trava de coleta não ficar presa por horas e as coletas do cron não se perderem."""
     inicio = agora()
+    t0 = time.monotonic()
     liberar_hosts()
     baixados, avisos, erros = [], [], []
     for escopo in escopos:          # baixa tudo antes de abrir a transação
+        if prazo and time.monotonic() - t0 > prazo:
+            erros.append(f"{escopo}: {MSG_PRAZO}")
+            print(f"  {fonte.id} {escopo}: PULADO (prazo de {prazo // 60:.0f} min esgotado)", file=sys.stderr)
+            continue
         try:
             bruto = fonte.baixar(escopo)
             itens = fonte.limpar(escopo, bruto)
@@ -252,7 +291,11 @@ def main():
                     help="repete os períodos que falharam ao baixar e não foram recuperados depois; "
                          "espera a coleta em andamento terminar")
     ap.add_argument("--forcar", action="store_true",
-                    help="grava mesmo quando a conferência de formato recusaria (use depois de conferir a origem à mão)")
+                    help="grava mesmo quando a conferência recusaria (formato novo ou muitos itens sumidos); "
+                         "use só depois de conferir a origem à mão. Período vazio nunca remove nada")
+    ap.add_argument("--prazo", type=float,
+                    help=f"minutos por fonte (padrão: {PRAZO_ROTINA_MIN} na coleta de rotina, sem prazo nas cargas); "
+                         "os períodos que sobram ficam pendentes")
     ap.add_argument("--verificar", action="store_true", help="só confere a cadeia de auditoria")
     a = ap.parse_args()
 
@@ -285,19 +328,30 @@ def main():
                     plano.append((fid, pend))
         if not plano:
             print(f"[{agora()}] nenhuma fonte nova nem período pendente")
-            return
+            sys.exit(SAIDA_OK)
     else:
         plano = [(fid, a.escopos.split(",") if a.escopos else None) for fid in ids]
     ids = [fid for fid, _ in plano]
-    falhas = 0
+    rotina = not (a.desde or a.escopos or a.novas or a.pendentes)
+    prazo_min = a.prazo if a.prazo is not None else (PRAZO_ROTINA_MIN if rotina else 0)
+    estados = []
     print(f"[{agora()}] coleta iniciada: {', '.join(ids)}", flush=True)
     for fid, escopos in plano:
         fonte = FONTES[fid]
         # Os períodos padrão são calculados na vez de cada fonte (algumas consultam a origem para isso).
-        if executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde), a.forcar) == "erro":
-            falhas += 1
+        estados.append(executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde), a.forcar,
+                                      prazo=prazo_min * 60 or None))
     print(f"[{agora()}] coleta terminada")
-    sys.exit(1 if falhas == len(ids) else 0)
+    sys.exit(codigo_saida(estados))
+
+
+def codigo_saida(estados):
+    """0 se tudo foi coletado, 1 se todas as fontes falharam, 2 se alguma fonte ou período falhou."""
+    if estados and all(e == "erro" for e in estados):
+        return SAIDA_TODAS_FALHARAM
+    if any(e in ("erro", "parcial") for e in estados):
+        return SAIDA_PARCIAL
+    return SAIDA_OK
 
 
 if __name__ == "__main__":

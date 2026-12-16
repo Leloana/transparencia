@@ -220,7 +220,7 @@ class TestNovasFontes(unittest.TestCase):
             "objeto": "Acréscimo de itens", "titulo": "Aditivo 1",
         })
         _add(con, "tce_despesas", "TCE1", "2025-09", {
-            "data": "2025-09-10", "valor": 75000.0, "evento": "Valor Pago",
+            "data": "2025-09-10", "valor": 75000.0, "evento": "Valor Pago", "orgao": "PREFEITURA MUNICIPAL DE TAQUARITUBA",
             "fornecedor_documento": "11.111.111/0001-11", "titulo": "Pago Empresa A",
         })
         _add(con, "prefeitura_licitacoes", "lic-1", "2025", {
@@ -233,7 +233,9 @@ class TestNovasFontes(unittest.TestCase):
         self.assertEqual(tipos.get("homologado_sem_contrato"), 1)
         self.assertEqual(tipos.get("contrato_prazo_art94"), 1)
         self.assertEqual(tipos.get("contrato_antes_publicacao_compra"), 1)
-        self.assertEqual(tipos.get("vigencia_zero"), 1)
+        # Início e fim no mesmo dia é vigência de um dia, não erro (review do Lead, achado 13)
+        self.assertIsNone(tipos.get("vigencia_zero"))
+        self.assertIsNone(tipos.get("vigencia_invertida"))
         self.assertEqual(tipos.get("aditivo_acima_25pct"), 1)
         self.assertEqual(res["fornecedores"][0]["pago_tce"], 75000.0)
         self.assertEqual(res["conciliacao_portal"]["processos_vinculados"], 1)

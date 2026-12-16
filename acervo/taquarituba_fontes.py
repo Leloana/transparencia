@@ -17,21 +17,35 @@ from . import banco
 from .novas_fontes import (
     CNPJ_PREFEITURA,
     _DadosAbertosSP,
-    _MESES_FNDE,
+    ordens_fnde,
+    sem_repetidas,
     _baixar_zip_cache,
     _ler_xlsx_zip,
     baixar_url,
     data_iso,
     data_plausivel,
     data_recusada,
+    formatar_cnpj,
     limpar_texto,
+    mascarar_cpf,
     numerar_repetidas,
     paginar_pncp,
-    valor_br,
 )
 from .servicos import Servidores, item
 
 IBGE_TAQUARITUBA = "3553807"
+
+
+def _sem_copias(itens):
+    """Tira as cópias exatas (mesma chave e mesmo conteúdo) que a sobreposição de páginas da Câmara produz.
+    Chave igual com conteúdo diferente continua numerada (#2), como antes: o portal não garante id em todo card."""
+    vistos, saida = set(), []
+    for chave, dados in itens:
+        marca = (chave, json.dumps(dados, sort_keys=True, ensure_ascii=False))
+        if marca not in vistos:
+            vistos.add(marca)
+            saida.append((chave, dados))
+    return saida
 
 
 def _limpar_html_celula(s):
@@ -89,8 +103,8 @@ class PrefeituraConcursos(_DadosAbertosSP):
             obj = limpar_texto(r.get("objeto"))
             resumo = limpar_texto(r.get("resumo"))
             datas = (r.get("data_abertura"), r.get("data_acolhimento"), r.get("data_cadastro"))
-            # Sem data utilizável, o edital fica no primeiro dia do ano do escopo consultado.
-            data = data_plausivel(*datas) or data_plausivel(f"{ano}-01-01") or f"{escopo}-01-01"
+            # Sem data válida o edital fica sem data (o ano continua no campo ano): nada é inventado.
+            data = data_plausivel(*datas)
             d = {
                 "data": data,
                 "ano": ano,
@@ -356,17 +370,17 @@ class CamaraProposicoes:
                     "link": f"{self.base_url}{href}" if href.startswith("?") else href,
                 }
                 itens.append((f"pauta-{p['id']}", d))
-            return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+            return numerar_repetidas(_sem_copias(sorted(itens, key=lambda x: x[0])))
 
         ano = int(j.get("ano") or hoje_ano)
         for row in j.get("itens") or []:
-            data = row.get("data") or f"{ano}-01-01"
+            data = row.get("data")      # sem data na origem fica sem data; o ano do escopo vai em ano
             href = row.get("href") or ""
             cab = row.get("cabecalho") or row.get("tipo_ato") or "Proposição"
             em = row.get("ementa") or ""
             d = {
                 "data": data,
-                "ano": int(data[:4]),
+                "ano": int(data[:4]) if data else ano,
                 "valor": None,
                 "orgao": self.publicador,
                 "pessoa": row.get("autor"),
@@ -377,7 +391,7 @@ class CamaraProposicoes:
                 "link": f"{self.base_url}{href}" if href.startswith("?") else f"{self.base_url}?pag={self.PAG_PROJETOS}",
             }
             itens.append((f"{tipo}-{ano}-{row.get('id')}", d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return numerar_repetidas(_sem_copias(sorted(itens, key=lambda x: x[0])))
 
 
 # ---------------------------------------------------------------- TCE-SP IEG-M
@@ -590,18 +604,7 @@ class FNDEPnate:
 
     def limpar(self, escopo, bruto):
         txt = bruto.decode("latin-1", errors="replace")
-        ordens = []
-        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", txt, re.S | re.I):
-            c = [_limpar_html_celula(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)]
-            if len(c) >= 5 and re.match(r"\d{2}/[A-Z]{3}/\d{4}", c[0]):
-                d, m, y = c[0].split("/")
-                val = valor_br(c[2])
-                if val is None or m not in _MESES_FNDE:
-                    continue
-                ordens.append({
-                    "data": f"{y}-{_MESES_FNDE[m]:02d}-{d}",
-                    "ordem": c[1], "valor": val, "parcela": c[3], "modalidade": c[4],
-                })
+        ordens = ordens_fnde(txt, _limpar_html_celula)
         if not ordens:
             if int(escopo) >= dt.date.today().year:
                 return []
@@ -951,7 +954,7 @@ class PNCPItens:
                     break
                 pg += 1
             for it in lista:
-                res = None
+                resultados = []
                 if it.get("temResultado"):
                     time.sleep(0.1)
                     num_it = it.get("numeroItem")
@@ -959,12 +962,14 @@ class PNCPItens:
                                      tentativas=2, timeout=30)
                     if b_r:
                         res_lista = json.loads(b_r.decode("utf-8"))
-                        if isinstance(res_lista, list) and res_lista:
-                            res = res_lista[0]
+                        if not isinstance(res_lista, list):
+                            raise ValueError(f"PNCP: resultados do item {a}/{s}/{num_it} em formato inesperado")
+                        resultados = res_lista
+                # Um item pode ter mais de um resultado (quantidade rateada entre fornecedores): guarda todos.
                 saida.append({
                     "compra": c,
                     "item": it,
-                    "resultado": res,
+                    "resultados": resultados,
                 })
         return json.dumps(saida, ensure_ascii=False).encode("utf-8")
 
@@ -973,7 +978,11 @@ class PNCPItens:
         for row in json.loads(bruto.decode("utf-8")):
             c = row.get("compra") or {}
             it = row.get("item") or {}
-            res = row.get("resultado") or {}
+            # Brutos antigos guardavam só o primeiro resultado em "resultado".
+            resultados = row.get("resultados")
+            if resultados is None:
+                resultados = [row["resultado"]] if row.get("resultado") else []
+            resultados = [x for x in resultados if isinstance(x, dict)]
             a = c.get("anoCompra") or it.get("anoCompra")
             s = c.get("sequencialCompra") or it.get("sequencialCompra")
             num = it.get("numeroItem")
@@ -984,11 +993,22 @@ class PNCPItens:
             qtd = it.get("quantidade")
             v_unit_est = it.get("valorUnitarioEstimado")
             v_tot_est = it.get("valorTotal")
-            v_unit_hom = res.get("valorUnitarioHomologado")
-            v_tot_hom = res.get("valorTotalHomologado")
-            forn = limpar_texto(res.get("nomeRazaoSocialFornecedor"))
-            forn_doc = re.sub(r"\D", "", res.get("niFornecedor") or "") or None
-            data = data_iso(c.get("dataPublicacaoPncp") or it.get("dataInclusao")) or f"{escopo}-01"
+            totais = [x.get("valorTotalHomologado") for x in resultados]
+            # Soma só se todos os resultados trazem o total; um sem valor deixa o item sem total (não vira zero).
+            v_tot_hom = (round(sum(float(t) for t in totais), 2)
+                         if totais and all(isinstance(t, (int, float)) for t in totais) else None)
+            unitarios = {x.get("valorUnitarioHomologado") for x in resultados}
+            v_unit_hom = unitarios.pop() if len(unitarios) == 1 else None
+            fornecedores = [limpar_texto(x.get("nomeRazaoSocialFornecedor")) for x in resultados]
+            fornecedores = list(dict.fromkeys(f for f in fornecedores if f))
+            forn = " / ".join(fornecedores) or None
+            docs = []
+            for x in resultados:
+                dg = re.sub(r"\D", "", x.get("niFornecedor") or "")
+                docs.append(formatar_cnpj(dg) if len(dg) == 14 else (mascarar_cpf(dg) if len(dg) == 11 else dg or None))
+            docs = list(dict.fromkeys(d for d in docs if d))
+            forn_doc = " / ".join(docs) or None
+            data = data_iso(c.get("dataPublicacaoPncp") or it.get("dataInclusao"))
             orgao = limpar_texto((c.get("unidadeOrgao") or {}).get("nomeUnidade")) or "Prefeitura de Taquarituba"
             valor_ref = v_tot_hom if v_tot_hom is not None else v_tot_est
             d = {
@@ -1010,9 +1030,19 @@ class PNCPItens:
                 "valor_total_estimado": v_tot_est,
                 "valor_unitario_homologado": v_unit_hom,
                 "valor_total_homologado": v_tot_hom,
-                "tem_resultado": bool(res),
+                "tem_resultado": bool(resultados),
+                "resultados": len(resultados),
+                "resultado_indisponivel": bool(it.get("temResultado")) and not resultados,
                 "titulo": f"PNCP {a}/{s} item {num} · {desc[:120]}",
                 "link": f"https://pncp.gov.br/app/editais/{CNPJ_PREFEITURA}/{a}/{s}",
             }
+            if len(resultados) > 1:
+                d["resultados_detalhe"] = [{
+                    "fornecedor": limpar_texto(x.get("nomeRazaoSocialFornecedor")),
+                    "quantidade": x.get("quantidadeHomologada"),
+                    "valor_unitario_homologado": x.get("valorUnitarioHomologado"),
+                    "valor_total_homologado": x.get("valorTotalHomologado"),
+                    "sequencial_resultado": x.get("sequencialResultado"),
+                } for x in resultados]
             itens.append((f"{a}-{s}-{num}", d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return sem_repetidas(sorted(itens, key=lambda x: x[0]), "item")

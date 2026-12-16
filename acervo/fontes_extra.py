@@ -70,8 +70,16 @@ class TCEObras:
         if not m:
             raise ValueError(f"Data-base do Painel de Obras em formato inesperado: {j.get('data_base')}")
         base = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+        linhas = tabela.get("resultset") or []
+        # O CDA do Pentaho informa quantas linhas a consulta tem: resposta cortada não passa.
+        anunciado = (tabela.get("queryInfo") or {}).get("totalRows")
+        if anunciado not in (None, "") and int(anunciado) != len(linhas):
+            raise ValueError(f"Painel de Obras anunciou {anunciado} linhas e entregou {len(linhas)}")
         itens = []
-        for linha in tabela.get("resultset") or []:
+        for linha in linhas:
+            if not isinstance(linha, list) or len(linha) != len(colunas):
+                raise ValueError(f"Painel de Obras: linha com {len(linha) if isinstance(linha, list) else '?'} "
+                                 f"colunas, esperadas {len(colunas)}")
             r = dict(zip(colunas, linha))
             situacao = limpar_texto(r["ds_situacao"])
             if situacao not in self.SITUACOES:

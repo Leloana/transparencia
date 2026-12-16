@@ -110,7 +110,88 @@ def selo(linha):
     return sha256(canonico({k: linha[k] for k in CAMPOS_SELADOS}))
 
 
-def verificar_cadeia(con, conferir_brutos=True):
+# Colunas de registros copiadas do JSON da versão: são as que os painéis somam e filtram.
+COLUNAS_MATERIALIZADAS = ("data", "valor", "orgao", "pessoa", "titulo")
+MAX_PROBLEMAS = 200
+
+
+def _mesmo_valor(coluna, no_banco, na_versao):
+    """Compara a coluna materializada com o campo do JSON, aceitando a conversão de tipo do SQLite
+    (REAL guarda 5 como 5.0 e '5' como 5.0; TEXT guarda 5 como '5')."""
+    if no_banco is None or na_versao is None:
+        return no_banco is None and na_versao is None
+    if no_banco == na_versao:
+        return True
+    if coluna == "valor":
+        try:
+            return float(no_banco) == float(na_versao)
+        except (TypeError, ValueError):
+            return False
+    return str(no_banco) == str(na_versao)
+
+
+def verificar_estado(con):
+    """Confere se o estado atual (tabela registros, que o site e os painéis leem) é exatamente o que os
+    eventos selados produzem. Para cada registro:
+    - os eventos começam por 'novo' e cada um parte da versão em que o anterior deixou o item;
+    - registros.hash é a versão do último evento e registros.removido segue o último evento;
+    - data, valor, orgao, pessoa e titulo são iguais aos do JSON da versão apontada;
+    - a versão apontada existe e primeira_execucao é a do evento 'novo'.
+    Assim, editar o valor exibido, apontar para outra versão ou desfazer uma remoção direto no banco
+    quebra a verificação, mesmo que a cadeia de execuções continue intacta."""
+    problemas, total = [], 0
+
+    def falha(rid, texto):
+        if len(problemas) < MAX_PROBLEMAS:
+            problemas.append(f"registro {rid}: {texto}")
+
+    estado = {}     # registro_id -> [ponteiro, removido, primeira_execucao, defeito]
+    for rid, eid, tipo, antes, depois in con.execute(
+            "SELECT registro_id, execucao_id, tipo, hash_antes, hash_depois FROM eventos ORDER BY registro_id, id"):
+        st = estado.get(rid)
+        if st is None:
+            st = estado[rid] = [None, False, eid, None]
+            if tipo != "novo" or antes is not None:
+                st[3] = f"o primeiro evento é '{tipo}', não 'novo'"
+            st[0] = depois
+            continue
+        if antes != st[0] and st[3] is None:
+            st[3] = f"evento '{tipo}' da execução {eid} não parte da versão anterior"
+        if tipo == "removido":
+            st[1] = True
+        elif tipo in ("alterado", "reaparecido"):
+            st[0], st[1] = depois, False
+        elif st[3] is None:
+            st[3] = f"evento '{tipo}' repetido ou desconhecido na execução {eid}"
+    for r in con.execute(
+            "SELECT r.id, r.hash, r.removido, r.primeira_execucao, r.data, r.valor, r.orgao, r.pessoa, r.titulo, "
+            "v.dados FROM registros r LEFT JOIN versoes v ON v.hash = r.hash ORDER BY r.id"):
+        total += 1
+        st = estado.pop(r["id"], None)
+        if st is None:
+            falha(r["id"], "não tem nenhum evento na cadeia")
+            continue
+        if st[3]:
+            falha(r["id"], st[3])
+        if r["hash"] != st[0]:
+            falha(r["id"], "aponta para uma versão diferente da do último evento")
+        if bool(r["removido"]) != st[1]:
+            falha(r["id"], "a marca de removido não corresponde ao último evento")
+        if r["primeira_execucao"] != st[2]:
+            falha(r["id"], "primeira_execucao não é a do evento 'novo'")
+        if r["dados"] is None:
+            falha(r["id"], "a versão apontada não existe")
+            continue
+        d = json.loads(r["dados"])
+        erradas = [c for c in COLUNAS_MATERIALIZADAS if not _mesmo_valor(c, r[c], d.get(c))]
+        if erradas:
+            falha(r["id"], "colunas diferentes da versão guardada: " + ", ".join(erradas))
+    for rid in list(estado)[:20]:
+        problemas.append(f"evento aponta para o registro {rid}, que não existe")
+    return {"registros_conferidos": total, "problemas": problemas}
+
+
+def verificar_cadeia(con, conferir_brutos=True, conferir_estado=True):
     """Recalcula a cadeia inteira. Devolve dict com ok, total e a lista de problemas."""
     problemas, anterior, total = [], HASH_ZERO, 0
     for ex in con.execute("SELECT * FROM execucoes ORDER BY id"):
@@ -133,4 +214,12 @@ def verificar_cadeia(con, conferir_brutos=True):
     for r in con.execute("SELECT v.hash, v.dados FROM versoes v"):
         if sha256(r["dados"]) != r["hash"]:
             problemas.append(f"versão {r['hash'][:12]}: conteúdo não confere com o hash")
-    return {"ok": not problemas, "execucoes_conferidas": total, "ultimo_hash": anterior, "problemas": problemas}
+    saida = {"execucoes_conferidas": total, "ultimo_hash": anterior}
+    if conferir_estado:
+        est = verificar_estado(con)
+        problemas += est["problemas"]
+        saida["registros_conferidos"] = est["registros_conferidos"]
+    saida["limite"] = ("A cadeia prova que o histórico guardado não foi editado depois de selado. Ela não prova, "
+                       "sozinha, que nenhuma coleta recente foi apagada inteira: compare ultimo_hash com uma cópia "
+                       "guardada fora do servidor (veja /api/auditoria/selo).")
+    return {"ok": not problemas, **saida, "problemas": problemas}

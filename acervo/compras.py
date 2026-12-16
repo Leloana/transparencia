@@ -35,6 +35,27 @@ def _apenas_digitos(s):
     return re.sub(r"\D", "", s or "")
 
 
+def _soma_conhecida(valores):
+    """(soma dos valores conhecidos, quantos faltam). Sem nenhum valor conhecido a soma é None:
+    ausência de dado não é zero."""
+    conhecidos = [v for v in valores if isinstance(v, (int, float))]
+    return (round(sum(conhecidos), 2) if conhecidos else None), len(valores) - len(conhecidos)
+
+
+def _valor_contrato(c):
+    return c.get("valor_global") if c.get("valor_global") is not None else c.get("valor_inicial")
+
+
+def _ano_aditivo(d):
+    """Ano do próprio termo (assinatura/publicação). O escopo de coleta é o ano do contrato, e um termo de
+    2026 de um contrato de 2025 seria contado em 2025."""
+    return (d.get("data") or "")[:4] or str(d.get("_escopo") or "")[:4]
+
+
+def _orgao_prefeitura(orgao):
+    return "PREFEITURA" in (orgao or "").upper()
+
+
 def compras(con, ano=None):
     if ano is not None and not re.fullmatch("[1-9][0-9]{3}", ano):
         raise ValueError("Informe um ano de quatro dígitos")
@@ -45,7 +66,8 @@ def compras(con, ano=None):
     aditivos = []
     portal_lic = []
     diario_lic = []
-    tce_pago_cnpj = defaultdict(int)
+    tce_pago_cnpj = defaultdict(int)          # só a Prefeitura, que é quem assina os contratos do PNCP
+    tce_pago_outros = defaultdict(int)        # Câmara e previdência, à parte
 
     for rid, fonte, escopo, data, valor, texto in con.execute("""
         SELECT r.id, r.fonte, r.escopo, r.data, r.valor, v.dados
@@ -92,8 +114,8 @@ def compras(con, ano=None):
     ano = ano or (anos_disp[0] if anos_disp else str(dt.date.today().year))
 
     # Pagamentos TCE-SP no ano selecionado por CNPJ (14 dígitos)
-    for valor, texto in con.execute("""
-        SELECT r.valor, v.dados FROM registros r JOIN versoes v USING(hash)
+    for valor, orgao, texto in con.execute("""
+        SELECT r.valor, r.orgao, v.dados FROM registros r JOIN versoes v USING(hash)
         WHERE r.removido = 0 AND r.fonte = 'tce_despesas'
           AND r.data BETWEEN ? AND ?
           AND json_extract(v.dados, '$.evento') = 'Valor Pago'
@@ -103,7 +125,7 @@ def compras(con, ano=None):
         d = json.loads(texto)
         doc = _apenas_digitos(d.get("fornecedor_documento"))
         if len(doc) == 14:
-            tce_pago_cnpj[doc] += round(valor * 100)
+            (tce_pago_cnpj if _orgao_prefeitura(orgao) else tce_pago_outros)[doc] += round(valor * 100)
 
     # Série resumida por ano
     serie = []
@@ -111,37 +133,47 @@ def compras(con, ano=None):
         lics_a = [x for x in licitacoes if _ano_item(x) == a]
         cts_a = [x for x in contratos if _ano_item(x) == a]
         ats_a = [x for x in atas if _ano_item(x) == a]
-        ads_a = [x for x in aditivos if str(x.get("_escopo") or (x.get("data") or "")[:4]) == a]
+        ads_a = [x for x in aditivos if _ano_aditivo(x) == a]
         port_a = [x for x in portal_lic if _ano_item(x) == a]
+        estimado, sem_estimado = _soma_conhecida([x.get("valor_estimado") for x in lics_a])
+        homologado, sem_homologado = _soma_conhecida([x.get("valor_homologado") for x in lics_a])
+        contratado, sem_valor = _soma_conhecida([_valor_contrato(x) for x in cts_a])
         serie.append({
             "ano": a,
             "licitacoes": len(lics_a),
-            "valor_estimado": round(sum(x.get("valor_estimado") or 0 for x in lics_a), 2),
-            "valor_homologado": round(sum(x.get("valor_homologado") or 0 for x in lics_a), 2),
+            "valor_estimado": estimado,
+            "licitacoes_sem_estimado": sem_estimado,
+            "valor_homologado": homologado,
+            "licitacoes_sem_homologado": sem_homologado,
             "contratos": len(cts_a),
-            "valor_contratado": round(sum((x.get("valor_global") if x.get("valor_global") is not None else x.get("valor_inicial")) or 0 for x in cts_a), 2),
+            "valor_contratado": contratado,
+            "contratos_sem_valor": sem_valor,
             "atas": len(ats_a),
             "aditivos": len(ads_a),
-            "valor_acrescido": round(sum(x.get("valor_acrescido") or 0 for x in ads_a if (x.get("valor_acrescido") or 0) > 0), 2),
+            "valor_acrescido": round(sum(x["valor_acrescido"] for x in ads_a
+                                         if isinstance(x.get("valor_acrescido"), (int, float)) and x["valor_acrescido"] > 0), 2),
             "licitacoes_portal": len(port_a),
         })
 
     lics_ano = [x for x in licitacoes if _ano_item(x) == ano]
     cts_ano = [x for x in contratos if _ano_item(x) == ano]
     ats_ano = [x for x in atas if _ano_item(x) == ano]
-    ads_ano = [x for x in aditivos if str(x.get("_escopo") or (x.get("data") or "")[:4]) == ano]
+    ads_ano = [x for x in aditivos if _ano_aditivo(x) == ano]
     port_ano = [x for x in portal_lic if _ano_item(x) == ano]
     diario_ano = [x for x in diario_lic if (x.get("data") or "")[:4] == ano]
 
     # Por modalidade no ano
-    mod_acc = {}
+    por_mod = defaultdict(list)
     for x in lics_ano:
-        m = x.get("modalidade") or "Não informada"
-        row = mod_acc.setdefault(m, {"modalidade": m, "licitacoes": 0, "valor_estimado": 0.0, "valor_homologado": 0.0})
-        row["licitacoes"] += 1
-        row["valor_estimado"] = round(row["valor_estimado"] + (x.get("valor_estimado") or 0), 2)
-        row["valor_homologado"] = round(row["valor_homologado"] + (x.get("valor_homologado") or 0), 2)
-    modalidades = sorted(mod_acc.values(), key=lambda r: (-r["licitacoes"], r["modalidade"]))
+        por_mod[x.get("modalidade") or "Não informada"].append(x)
+    modalidades = []
+    for m, xs in por_mod.items():
+        est, sem_est = _soma_conhecida([x.get("valor_estimado") for x in xs])
+        hom, sem_hom = _soma_conhecida([x.get("valor_homologado") for x in xs])
+        modalidades.append({"modalidade": m, "licitacoes": len(xs), "valor_estimado": est,
+                            "licitacoes_sem_estimado": sem_est, "valor_homologado": hom,
+                            "licitacoes_sem_homologado": sem_hom})
+    modalidades.sort(key=lambda r: (-r["licitacoes"], r["modalidade"]))
 
     # Mapas auxiliares para cruzamentos e alertas (usando todo o PNCP para vincular compras/contratos entre anos)
     compra_por_ctrl = {x["controle_pncp"]: x for x in licitacoes if x.get("controle_pncp")}
@@ -178,13 +210,19 @@ def compras(con, ano=None):
             "cnpj_digitos": doc_dig if len(doc_dig) == 14 else None,
             "contratos": 0,
             "valor_contratado": 0.0,
+            "contratos_sem_valor": 0,
             "aditivos": 0,
             "valor_acrescido": 0.0,
             "pago_tce": round(tce_pago_cnpj[doc_dig] / 100, 2) if len(doc_dig) == 14 and doc_dig in tce_pago_cnpj else None,
+            "pago_tce_outros_orgaos": (round(tce_pago_outros[doc_dig] / 100, 2)
+                                       if len(doc_dig) == 14 and doc_dig in tce_pago_outros else None),
         })
         row["contratos"] += 1
-        v_ct = c.get("valor_global") if c.get("valor_global") is not None else c.get("valor_inicial")
-        row["valor_contratado"] = round(row["valor_contratado"] + (v_ct or 0), 2)
+        v_ct = _valor_contrato(c)
+        if isinstance(v_ct, (int, float)):
+            row["valor_contratado"] = round(row["valor_contratado"] + v_ct, 2)
+        else:
+            row["contratos_sem_valor"] += 1
         for ad in aditivos_por_contrato.get(c.get("controle_pncp"), ()):
             row["aditivos"] += 1
             if (ad.get("valor_acrescido") or 0) > 0:
@@ -267,10 +305,11 @@ def compras(con, ano=None):
                         )
                 except ValueError:
                     pass
-        if c.get("vigencia_inicio") and c.get("vigencia_fim") and c["vigencia_fim"] <= c["vigencia_inicio"]:
+        # Início e fim no mesmo dia é vigência de um dia (show, entrega pontual), não erro: só alerta se invertida.
+        if c.get("vigencia_inicio") and c.get("vigencia_fim") and c["vigencia_fim"] < c["vigencia_inicio"]:
             add_alerta(
-                "vigencia_zero",
-                "Contrato com vigência de zero dias ou invertida",
+                "vigencia_invertida",
+                "Contrato com fim da vigência antes do início",
                 c.get("controle_pncp"), v_glob,
                 f"{c.get('pessoa')}: vigência de {c['vigencia_inicio']} a {c['vigencia_fim']}.",
                 c["_id"], c.get("link"),
@@ -363,13 +402,33 @@ def compras(con, ano=None):
             "valor_total_homologado": it.get("valor_total_homologado"),
             "valor_total_estimado": it.get("valor_total_estimado"),
             "fornecedor": it.get("pessoa"),
+            "resultados": it.get("resultados"),
+            "resultado_indisponivel": bool(it.get("resultado_indisponivel")),
         })
 
     itens_hom = [x for x in pncp_itens if x["valor_total_homologado"] is not None]
+    # Conciliação: a soma dos itens de cada compra deve fechar com o homologado da licitação.
+    hom_lic = {}
+    for x in licitacoes:
+        m_l = re.search(r"/editais/\d+/(\d+)/(\d+)", x.get("link") or "")
+        if m_l and isinstance(x.get("valor_homologado"), (int, float)):
+            hom_lic[f"{m_l.group(1)}/{m_l.group(2)}"] = (x["valor_homologado"], x["_id"])
+    soma_itens = defaultdict(float)
+    for x in itens_hom:
+        soma_itens[x["compra"]] += x["valor_total_homologado"]
+    divergencias = []
+    for compra, soma in sorted(soma_itens.items()):
+        if compra in hom_lic and abs(round(soma, 2) - hom_lic[compra][0]) >= 0.01:
+            divergencias.append({"compra": compra, "licitacao_id": hom_lic[compra][1],
+                                 "homologado_licitacao": hom_lic[compra][0], "soma_itens": round(soma, 2),
+                                 "diferenca": round(hom_lic[compra][0] - soma, 2)})
     itens_resumo = {
         "total_itens": len(pncp_itens),
         "itens_homologados": len(itens_hom),
         "valor_homologado_total": round(sum(x["valor_total_homologado"] for x in itens_hom), 2),
+        "itens_com_resultado_indisponivel": sum(1 for x in pncp_itens if x["resultado_indisponivel"]),
+        "compras_conferidas": sum(1 for c in soma_itens if c in hom_lic),
+        "compras_que_nao_fecham": divergencias[:50],
         "top_itens_valor": itens_hom[:15],
     } if pncp_itens else None
 
@@ -397,6 +456,14 @@ def compras(con, ano=None):
         "metodo": (
             "Cruza licitações, contratos, atas e termos aditivos do PNCP (CNPJ 46.634.218/0001-07) "
             "com pagamentos (Valor Pago) do TCE-SP e publicações do portal/Diário Oficial da Prefeitura. "
+            "pago_tce soma só os pagamentos da Prefeitura ao CNPJ no ano (Câmara e previdência ficam em "
+            "pago_tce_outros_orgaos). O vínculo é apenas por fornecedor e ano: o pagamento pode ser de outro "
+            "contrato ou de contrato de ano anterior, então não compare pago com contratado linha a linha. "
+            "Somas de valor usam só os itens com valor; licitacoes_sem_homologado, contratos_sem_valor e "
+            "similares contam os que ficaram de fora, e null indica que nenhum tinha valor (não zero). "
+            "Licitação sem homologado costuma estar em andamento, deserta ou fracassada. "
+            "Aditivos contam no ano do termo, não no ano do contrato. Itens somam todos os resultados "
+            "do PNCP; compras_que_nao_fecham lista compras cujos itens não batem com o homologado. "
             "Alertas são pontos objetivos de conferência nos autos (Lei 14.133/2021), não prova de irregularidade. "
             "Dias úteis do art. 94 contam apenas segunda a sexta-feira, sem descontar feriados locais/nacionais."
         ),

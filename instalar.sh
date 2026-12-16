@@ -35,16 +35,23 @@ pkill -f "acervo.servidor" 2>/dev/null || true
 sleep 1
 ./servidor.sh
 sleep 2
-if pgrep -f "acervo.servidor" >/dev/null; then
-  echo "site no ar: http://$(hostname -I | awk '{print $1}'):${ACERVO_PORTA:-8430}"
-else
+if ! pgrep -f "acervo.servidor" >/dev/null; then
   echo "ERRO: o site não subiu. Veja $DIR/dados/logs/servidor.log"; exit 1
 fi
+# Processo vivo não basta: confere se as páginas e a API respondem com conteúdo válido.
+# Se não responderem, sai com erro e o atualizar.sh volta para a versão anterior.
+if ! python3 -B -m acervo.checar_site --base "http://127.0.0.1:${ACERVO_PORTA:-8430}" --tentativas 10 --intervalo 3; then
+  echo "ERRO: o site subiu mas não responde direito. Veja $DIR/dados/logs/servidor.log"; exit 1
+fi
+echo "site no ar: http://$(hostname -I | awk '{print $1}'):${ACERVO_PORTA:-8430}"
 
 if [ ! -f dados/.carga_inicial ]; then
   echo "primeira instalação: carga histórica desde 2021 em segundo plano (pode levar ~40 min)."
   echo "acompanhe com: tail -f $DIR/dados/logs/coleta.log"
-  nohup bash -c "./coletar.sh --desde 2021 && touch dados/.carga_inicial" >/dev/null 2>&1 &
+  # O marcador só é gravado se a carga rodou de fato: 0 = tudo coletado, 2 = rodou com períodos que falharam
+  # (ficam pendentes e o --pendentes dos próximos deploys refaz). 75 = outra coleta segurava a trava e nada
+  # foi feito; 1 = todas as fontes falharam. Nesses casos o próximo deploy tenta a carga de novo.
+  nohup bash -c './coletar.sh --desde 2021; rc=$?; if [ $rc -eq 0 ] || [ $rc -eq 2 ]; then touch dados/.carga_inicial; fi' >/dev/null 2>&1 &
 else
   # Fonte acrescentada depois da primeira instalação: o cron só traz o período recente, então a carga
   # histórica dela é feita aqui, junto com os períodos que falharam antes (ex.: limite de pedidos do PNCP).

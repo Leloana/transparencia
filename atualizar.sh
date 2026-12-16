@@ -3,6 +3,9 @@
 # faz pull (só avanço rápido) e roda instalar.sh. Se o site não subir com o código novo,
 # volta para a versão anterior e não tenta de novo aquele mesmo commit.
 # Nunca apaga mudanças feitas à mão no servidor: se houver alguma, para e registra no log.
+# Bloqueio (edição local, histórico divergente) fica em dados/.deploy_bloqueado e NÃO impede o mesmo commit de
+# ser instalado depois que o bloqueio for resolvido. Só falha do próprio commit (merge ou instalar.sh) vai para
+# dados/.deploy_falhou, que faz esperar um commit novo.
 #
 # Log: dados/logs/deploy.log     Forçar agora: ~/transparencia/atualizar.sh
 #
@@ -42,14 +45,22 @@ main() {
   [ "$REMOTO" = "$FALHOU" ] && exit 0
 
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    log "PARADO: há arquivos alterados à mão no servidor. Veja com 'git status' e desfaça ou faça commit:"
-    git status --short --untracked-files=no >> "$LOG"
-    echo "$REMOTO" > dados/.deploy_falhou; exit 1
+    # Loga uma vez por commit, para não encher o log a cada 5 minutos.
+    if [ "$(cat dados/.deploy_bloqueado 2>/dev/null || true)" != "$REMOTO" ]; then
+      log "PARADO: há arquivos alterados à mão no servidor. Veja com 'git status' e desfaça ou faça commit:"
+      git status --short --untracked-files=no >> "$LOG"
+      echo "$REMOTO" > dados/.deploy_bloqueado
+    fi
+    exit 1
   fi
   if ! git merge-base --is-ancestor HEAD "origin/$RAMO"; then
-    log "PARADO: o servidor tem commits que não estão no GitHub (histórico divergiu). Resolva à mão."
-    echo "$REMOTO" > dados/.deploy_falhou; exit 1
+    if [ "$(cat dados/.deploy_bloqueado 2>/dev/null || true)" != "$REMOTO" ]; then
+      log "PARADO: o servidor tem commits que não estão no GitHub (histórico divergiu). Resolva à mão."
+      echo "$REMOTO" > dados/.deploy_bloqueado
+    fi
+    exit 1
   fi
+  rm -f dados/.deploy_bloqueado
 
   log "atualizando ${ATUAL:0:7} -> ${REMOTO:0:7}"
   git log --oneline "$ATUAL..$REMOTO" >> "$LOG"

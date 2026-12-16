@@ -446,6 +446,49 @@ Estas são oportunidades para os quatro municípios. A existência de uma plataf
 - [ ] Turismo · meios de hospedagem, prestadores cadastrados, fluxo, calendário regional e gastos de infraestrutura. Separar estimativas de público de contagens verificadas.
 - [ ] Transporte intermunicipal, consórcios, rateio de custos e serviços compartilhados. Identificar a população atendida além da residente.
 
+## Pendências das revisões de 16/12/2026
+
+Vindas de `review-codex.md` e `review-lead.md`. O que foi corrigido e por quê está em `IMPLEMENTACAO-REVIEWS.md`.
+Aqui fica só o que não entrou nesta rodada.
+
+### Alta
+
+- [ ] Recoletar `pncp_itens` no servidor: `./coletar.sh --fontes pncp_itens --desde 2023`. Os itens antigos guardaram
+  só o primeiro resultado de cada item. Sem isso o alerta de "itens que não fecham" de `/api/compras` mostra a
+  diferença antiga (Lead: 7.891 de 24,31 milhões em 2024).
+- [ ] Rodar `python3 -m acervo.manutencao` no servidor depois do deploy, copiar o banco e, se aprovado,
+  `--aplicar-busca` (tira CPF do índice de pesquisa).
+- [ ] Guardar fora do servidor o selo de `/api/auditoria/selo` (por exemplo, um commit semanal num repositório à parte
+  ou e-mail). Sem âncora externa, quem tem acesso ao servidor pode recalcular a cadeia inteira.
+
+### Média
+
+- [ ] Redação de dados pessoais no histórico: versões antigas e brutos ainda têm CPF (3.881 versões na cópia local).
+  Apagar quebra a cadeia. Caminho proposto: tabela `redacoes` com o hash original, o hash redigido e o motivo,
+  selada numa execução própria, e a verificação aceitando a troca. Precisa de desenho e migração com volta.
+- [ ] Chave do TCE sem valor e data: hoje `escopo|orgao|empenho|evento|data|valor`, então correção de valor vira item
+  novo + remoção. A API já liga os eventos do mesmo empenho (`relacionados`), mas a chave estável depende de a origem
+  ter um id de linha. Mudar a chave exige migração de todo o histórico, por isso ficou de fora.
+- [ ] Limite por IP no Cloudflare (Rate Limiting Rules) além do semáforo do servidor.
+- [ ] Câmara: conferir se a paginação (`data-pg`) do site da Câmara pode cortar proposições sem erro.
+- [ ] `mds_equipamentos` grava a data do ano corrente: trocar pela data de referência da origem quando ela existir.
+
+### Melhorias sugeridas pelas revisões (por valor ao morador)
+
+- [ ] Média · Trilha única da compra ao pagamento (Lead S2): uma página por contrato ou fornecedor com licitação,
+  contrato, aditivos, itens e empenhos/pagamentos do TCE. Hoje só há `relacionados` dentro do mesmo empenho. Depende
+  de casar CNPJ e número de empenho entre PNCP e TCE, que não têm chave comum.
+- [ ] Média · Reconciliação anual explícita (Lead S3): TCE pago × DCA × PNCP contratado/homologado lado a lado, com
+  diferença e cobertura. Já existe o alerta de itens × homologado em `/api/compras`.
+- [ ] Média · Exportação completa (Lead S4): CSV de todos os resultados filtrados, com cabeçalho da coleta (id e selo
+  da execução). A citação estável por registro (`citacao` em `/api/registros/<id>` e "Como citar") já entrou.
+- [ ] Média · Dinheiro estadual (Lead S1): emendas impositivas e convênios com municípios do Portal de Dados Abertos
+  de SP. Fonte nova, seguir os critérios abaixo.
+- [ ] Baixa · Resumo em linguagem comum por ano (Lead S5) e "quanto foi pago, a quem e por qual órgão" (Codex 1):
+  `/api/resumo?fonte=tce_despesas&evento=Valor Pago&agrupar=orgao` (ou `pessoa`) já responde em JSON; falta o bloco
+  no site.
+- [ ] Baixa · Geração solar distribuída por município (Codex 3), base da ANEEL. Validar o recurso tabular antes.
+
 ## Critérios para concluir cada integração
 
 - [ ] Identificar fonte primária, formato, código municipal, entidade, abrangência, período, unidade e licença ou restrições de acesso.

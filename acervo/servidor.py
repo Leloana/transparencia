@@ -9,6 +9,9 @@ import html
 import io
 import json
 import re
+import sqlite3
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +25,7 @@ from . import graficos
 from .saude import saude, RUINS
 from .compras import compras
 from .fontes import FONTES, VIZINHOS, sem_acento
+from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
 TITULO = "Acervo de Transparência · Taquarituba/SP"
 REPO = "https://github.com/Leloana/transparencia"
@@ -53,6 +57,69 @@ IMAGENS = [
 
 POR_PAGINA = 50
 LIMITE_MAX = 500
+PAGINA_MAX = 20000          # OFFSET máximo de 10 milhões de linhas: além disso a página não existe
+BUSCA_MAX_CARACTERES = 200
+BUSCA_MAX_TERMOS = 10
+PEDIDOS_SIMULTANEOS = 8     # instância doméstica: acima disso o pedido espera e, se demorar, recebe 503
+ESPERA_VAGA_S = 15
+CONSULTA_MAX_S = 30         # consulta SQL mais longa que isso é interrompida (503)
+AUDITORIA_CACHE_S = 600     # a verificação completa leva segundos: o resultado vale por 10 min
+
+# Coleções em que somar o campo valor dá um número sem sentido, e por quê.
+SOMA_NAO_ADITIVA = {
+    "pncp_licitacoes": "o campo valor traz o homologado quando existe e o estimado quando não; "
+                       "use valor_homologado em /api/compras",
+    "pncp_itens": "o campo valor traz o homologado quando existe e o estimado quando não; "
+                  "use valor_homologado_total em /api/compras",
+}
+
+
+def motivo_sem_soma(p, agrupar=None):
+    """Por que a soma de valores destes filtros não pode ser apresentada como total, ou None.
+
+    Em tce_despesas o mesmo gasto aparece como Empenhado, Valor Liquidado e Valor Pago (e Anulação):
+    somar etapas conta o mesmo dinheiro duas ou três vezes."""
+    fonte = p.get("fonte")
+    if not fonte:
+        return "sem fonte escolhida a soma misturaria coleções diferentes (pagamentos, contratos, receitas)"
+    if fonte == "tce_despesas" and not p.get("evento") and agrupar != "evento":
+        return ("em tce_despesas o mesmo gasto aparece como empenho, liquidação e pagamento: "
+                "escolha um evento (evento=Valor Pago para o desembolso) ou agrupe por evento")
+    return SOMA_NAO_ADITIVA.get(fonte)
+
+
+def numero_param(nome, s):
+    """Valor monetário da URL: 1000, 1000.5, 1000,50, 1.000 ou 1.000,50. Formato ambíguo é erro (400),
+    nunca filtro ignorado: ignorar ampliaria a consulta sem o leitor perceber."""
+    t = (s or "").strip().replace("R$", "").replace(" ", "")
+    if re.fullmatch(r"-?\d+(\.\d{1,2})?", t):
+        return float(t)
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d{1,2})?|-?\d+,\d{1,2}", t):
+        return float(t.replace(".", "").replace(",", "."))
+    raise ValueError(f"{nome} inválido: {s!r}. Use 1000, 1000.50 ou 1.000,50")
+
+
+def data_param(nome, s, fim=False):
+    """AAAA, AAAA-MM ou AAAA-MM-DD. Em 'ate', ano ou mês incompletos valem até o fim do período."""
+    t = (s or "").strip()
+    if m := re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", t):        # 31/05/2026, como o leitor digita
+        t = f"{m[3]}-{m[2]}-{m[1]}"
+    if not re.fullmatch(r"[12]\d{3}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?", t):
+        raise ValueError(f"{nome} inválido: {s!r}. Use AAAA, AAAA-MM, AAAA-MM-DD ou DD/MM/AAAA")
+    return t + "-99" if fim and len(t) < 10 else t
+
+
+def like(termo):
+    """Termo para LIKE ... ESCAPE '\\': % e _ digitados pelo leitor são literais, não curingas."""
+    return "%" + termo.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def url_segura(v):
+    """Só http(s) e caminhos do próprio site viram link; javascript:, data: e outros viram texto."""
+    t = str(v or "").strip()
+    if re.match(r"(?i)https?://[^\s]", t) or (t.startswith("/") and not t.startswith("//")):
+        return t
+    return None
 
 
 # ---------------------------------------------------------------- consultas
@@ -69,15 +136,24 @@ def filtros_registros(p):
     rem = p.get("removidos", "0")
     if rem in ("0", "1"):
         w.append("r.removido = ?"); a.append(int(rem))
-    for termo in sem_acento(p.get("q", "")).split():
-        w.append("r.busca LIKE ?"); a.append(f"%{termo}%")
+    q = p.get("q", "")
+    if len(q) > BUSCA_MAX_CARACTERES:
+        raise ValueError(f"busca longa demais: até {BUSCA_MAX_CARACTERES} caracteres")
+    termos = sem_acento(q).split()
+    if len(termos) > BUSCA_MAX_TERMOS:
+        raise ValueError(f"busca com termos demais: até {BUSCA_MAX_TERMOS} palavras")
+    for t in [*termos, p.get("pessoa", ""), p.get("orgao", "")]:
+        if termo_e_cpf(t):
+            raise ValueError("busca por CPF completo não é permitida; o acervo mostra CPF só mascarado")
+    for termo in termos:
+        w.append("r.busca LIKE ? ESCAPE '\\'"); a.append(like(termo))
     for campo in ("orgao", "pessoa"):
         if p.get(campo):
-            w.append(f"r.{campo} LIKE ?"); a.append(f"%{p[campo]}%")
+            w.append(f"r.{campo} LIKE ? ESCAPE '\\'"); a.append(like(p[campo]))
     if p.get("desde"):
-        w.append("r.data >= ?"); a.append(p["desde"])
+        w.append("r.data >= ?"); a.append(data_param("desde", p["desde"]))
     if p.get("ate"):
-        w.append("r.data <= ?"); a.append(p["ate"])
+        w.append("r.data <= ?"); a.append(data_param("ate", p["ate"], fim=True))
     if p.get("evento"):
         w.append("EXISTS (SELECT 1 FROM versoes v2 WHERE v2.hash=r.hash AND json_extract(v2.dados, '$.evento') = ?)")
         a.append(p["evento"])
@@ -85,10 +161,7 @@ def filtros_registros(p):
         w.append("r.escopo = ?"); a.append(p["escopo"])
     for nome, op in (("valor_min", ">="), ("valor_max", "<=")):
         if p.get(nome):
-            try:
-                a.append(float(p[nome].replace(",", "."))); w.append(f"r.valor {op} ?")
-            except ValueError:
-                pass
+            a.append(numero_param(nome, p[nome])); w.append(f"r.valor {op} ?")
     return ("WHERE " + " AND ".join(w)) if w else "", a
 
 
@@ -105,14 +178,54 @@ def inteiro(v, padrao, minimo=1, maximo=None):
 
 
 def buscar_registros(con, p, limite):
+    """Devolve (total, soma, pagina, linhas, info_soma). soma é None quando somar não faz sentido
+    (info_soma['aviso'] diz por quê); info_soma['valores_ausentes'] conta itens sem valor, que SUM ignora."""
     where, args = filtros_registros(p)
-    pagina = inteiro(p.get("pagina"), 1)
+    pagina = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
     ordem = ORDENS.get(p.get("ordem", "-data"), ORDENS["-data"])
-    total, soma = con.execute(f"SELECT COUNT(*), SUM(r.valor) FROM registros r {where}", args).fetchone()
+    total, soma, com_valor = con.execute(
+        f"SELECT COUNT(*), SUM(r.valor), COUNT(r.valor) FROM registros r {where}", args).fetchone()
     linhas = con.execute(
         f"SELECT r.*, v.dados FROM registros r JOIN versoes v ON v.hash = r.hash {where} "
         f"ORDER BY {ordem} LIMIT ? OFFSET ?", [*args, limite, (pagina - 1) * limite]).fetchall()
-    return total, soma, pagina, linhas
+    aviso = motivo_sem_soma(p)
+    ausentes = total - com_valor
+    info = {"aviso": aviso, "valores_ausentes": ausentes,
+            "parcial": bool(ausentes) and com_valor > 0 and not aviso}
+    return total, (None if aviso else soma), pagina, linhas, info
+
+
+def relacionados(con, r):
+    """Em tce_despesas a chave inclui data e valor (a origem não tem identificador do lançamento). Quando a
+    origem corrige um deles, o item antigo é marcado como removido e entra um novo. Esta lista liga os
+    registros do mesmo empenho, evento e mês, para a linhagem não se perder. Parcelas distintas do mesmo
+    empenho também aparecem aqui: a lista mostra o vínculo, não afirma que houve correção."""
+    if r["fonte"] != "tce_despesas":
+        return []
+    partes = r["chave"].split("|")
+    if len(partes) < 6:
+        return []
+    prefixo = "|".join(partes[:4]) + "|"
+    return [{"id": x["id"], "data": x["data"], "valor": x["valor"], "removido_na_origem": bool(x["removido"])}
+            for x in con.execute(
+                "SELECT id, data, valor, removido FROM registros WHERE fonte=? AND escopo=? AND id != ? "
+                "AND substr(chave, 1, ?) = ? ORDER BY id LIMIT 50",
+                (r["fonte"], r["escopo"], r["id"], len(prefixo), prefixo))]
+
+
+def citacao(r, base):
+    """Texto pronto para citar um registro: o quê, quanto, de onde, quando foi coletado e qual versão."""
+    d = json.loads(r["dados"])
+    f = FONTES.get(r["fonte"])
+    partes = [d.get("titulo") or "Registro"]
+    if isinstance(d.get("valor"), (int, float)):
+        partes.append(reais(d["valor"]))
+    if d.get("data"):
+        partes.append(f"data {d['data']}")
+    partes.append(f"Fonte: {f.publicador if f else r['fonte']}" + (f" ({d['link']})" if url_segura(d.get("link")) else ""))
+    partes.append(f"Copiado pelo Acervo de Transparência de Taquarituba em {r['alterado_em'][:10]}, "
+                  f"{base}/registro/{r['id']}, versão {r['hash'][:16]}")
+    return ". ".join(partes) + ". Confira no link de origem antes de publicar."
 
 
 def registro_json(r, completo=True):
@@ -175,12 +288,21 @@ def resumo(con, p):
         raise ValueError("agrupar inválido")
     where, args = filtros_registros(p)
     limite = inteiro(p.get("limite"), 50, 1, LIMITE_MAX)
-    ordem = "grupo" if agrupar in ("mes", "ano") else "total DESC"
+    aviso = motivo_sem_soma(p, agrupar)
+    ordem = "grupo" if agrupar in ("mes", "ano") else ("itens DESC, grupo" if aviso else "total DESC")
     linhas = con.execute(
-        f"SELECT {expr} AS grupo, COUNT(*) AS itens, ROUND(SUM(r.valor), 2) AS total FROM registros r "
+        f"SELECT {expr} AS grupo, COUNT(*) AS itens, ROUND(SUM(r.valor), 2) AS total, "
+        f"COUNT(*) - COUNT(r.valor) AS itens_sem_valor FROM registros r "
         f"JOIN versoes v ON v.hash = r.hash {where} GROUP BY grupo ORDER BY {ordem} LIMIT ?", [*args, limite])
+    grupos = [dict(r) for r in linhas]
+    if aviso:
+        for g in grupos:
+            g["total"] = None
     return {"agrupar": agrupar, "filtros": {k: v for k, v in p.items() if k not in ("agrupar", "limite")},
-            "grupos": [dict(r) for r in linhas]}
+            "aviso": aviso,
+            "metodo": "total é a soma de valor no grupo; itens_sem_valor não entram nela (ausência não é zero). "
+                      "total fica null quando somar misturaria coisas diferentes (veja aviso).",
+            "grupos": grupos}
 
 
 # ---------------------------------------------------------------- formatação
@@ -357,7 +479,7 @@ valor mín. <input name="valor_min" size="8" value="{esc(p.get('valor_min'))}">
 
 
 def lista_html(con, p, fonte=None):
-    total, soma, pag, linhas = buscar_registros(con, p, POR_PAGINA)
+    total, soma, pag, linhas, info = buscar_registros(con, p, POR_PAGINA)
     itens = []
     for r in linhas:
         cls = ' class="removido"' if r["removido"] else ""
@@ -377,7 +499,11 @@ def lista_html(con, p, fonte=None):
     api = "/api/registros" + qs(p, limite=POR_PAGINA)
     csvq = "/api/registros" + qs({**p, "formato": "csv", "limite": LIMITE_MAX})
     nav += f'· <a href="{esc(api)}">ver em JSON</a> · <a href="{esc(csvq)}">baixar CSV</a></div>'
-    resumo_txt = f"<p class='sub'>{total:,} itens".replace(",", ".") + (f" · soma dos valores: {reais(soma)}" if soma is not None and (p.get("fonte") == "tce_receitas" or p.get("evento") == "Valor Pago") else "") + "</p>"
+    mostra_soma = soma is not None and (p.get("fonte") == "tce_receitas" or p.get("evento") == "Valor Pago")
+    resumo_txt = (f"<p class='sub'>{total:,} itens".replace(",", ".")
+                  + (f" · soma dos valores: {reais(soma)}" if mostra_soma else "")
+                  + (f" ({info['valores_ausentes']} sem valor na origem, fora da soma)"
+                     if mostra_soma and info["valores_ausentes"] else "") + "</p>")
     return resumo_txt + (f'<ol class="lista">{"".join(itens)}</ol>' if itens else "<p>Nada encontrado.</p>") + nav
 
 
@@ -718,9 +844,15 @@ def html_temas(d):
             partes.append("</table>")
         em = d.get("emendas_federais")
         if em:
-            partes.append(f'<h2>Emendas parlamentares federais pagas em {ano}</h2><p>Total pago a favorecidos no município · <b>{reais(em["total_pago"])}</b> ({em["registros"]} lançamentos na CGU).</p><ul>')
+            if em["total_pago"] is not None:
+                tot_txt = f'<b>{reais(em["total_pago"])}</b>'
+            else:
+                tot_txt = (f'pelo menos <b>{reais(em["total_conhecido"])}</b> (total incompleto: '
+                           f'{em["registros_sem_valor"]} lançamento(s) sem valor na origem)')
+            partes.append(f'<h2>Emendas parlamentares federais pagas em {ano}</h2><p>Total pago a favorecidos no município · {tot_txt} ({em["registros"]} lançamentos na CGU).</p><ul>')
             for au in em["por_autor"][:10]:
-                partes.append(f'<li>{esc(au["autor"])} · {reais(au["valor"])}</li>')
+                v_txt = reais(au["valor"]) if au["valor"] is not None else f'pelo menos {reais(au["valor_conhecido"])}'
+                partes.append(f'<li>{esc(au["autor"])} · {v_txt}</li>')
             partes.append("</ul>")
     else:
         partes.append(f'<p>Sem declaração anual disponível para {ano or "consulta"}.</p>')
@@ -1013,7 +1145,7 @@ def html_busca(con, p):
                   '<a href="/regiao">Comparar cidades</a>.</p>' + form_filtros(p) + lista_html(con, p))
 
 
-def html_registro(con, rid):
+def html_registro(con, rid, base=""):
     r = con.execute("SELECT r.*, v.dados FROM registros r JOIN versoes v ON v.hash=r.hash WHERE r.id=?", (rid,)).fetchone()
     if not r:
         return None
@@ -1031,8 +1163,8 @@ def html_registro(con, rid):
             v = reais(v)
         elif k == "data" or k.startswith(("vigencia_", "publicado_", "atualizado_", "abertura_", "encerramento_")):
             v = data_br(v)
-        if k in ("link", "sistema_origem", "painel"):
-            linhas.append(f'<dt>{rot}</dt><dd><a href="{esc(v)}" rel="noopener noreferrer">{esc(v)}</a></dd>')
+        if k in ("link", "sistema_origem", "painel") and url_segura(v):
+            linhas.append(f'<dt>{rot}</dt><dd><a href="{esc(url_segura(v))}" rel="noopener noreferrer">{esc(v)}</a></dd>')
         else:
             linhas.append(f"<dt>{rot}</dt><dd>{esc(v)}</dd>")
     hist = historico(con, rid)
@@ -1046,11 +1178,19 @@ def html_registro(con, rid):
         if h["dados"]:
             anterior = h["dados"]
     aviso = "<p class='erro'>Este item não aparece mais na fonte de origem. Mantido aqui como registro histórico.</p>" if r["removido"] else ""
+    rel = relacionados(con, r)
+    if rel:
+        aviso += ("<p class='meta'>Outros lançamentos do mesmo empenho, evento e mês. Podem ser parcelas distintas "
+                  "ou, quando um deles aparece como removido, uma correção de data ou valor feita na origem "
+                  "(a chave do TCE inclui data e valor): " + ", ".join(
+                      f"<a href='/registro/{x['id']}'>#{x['id']}</a> {reais(x['valor'])}"
+                      + (" (removido)" if x["removido_na_origem"] else "") for x in rel) + "</p>")
     corpo = (f"<h1>{esc(d.get('titulo'))}</h1>{aviso}<dl>{''.join(linhas)}</dl>"
              f"<h2>Histórico deste item</h2><table><tr><th>quando</th><th>coleta</th><th>o que houve</th><th>hash da versão</th></tr>"
              f"{''.join(hl)}</table>"
              f"<p class='meta'>Chave na origem: <code>{esc(r['chave'])}</code> · "
-             f"<a href='/api/registros/{rid}'>ver em JSON</a></p>")
+             f"<a href='/api/registros/{rid}'>ver em JSON</a></p>"
+             f"<h2>Como citar</h2><p class='meta'>{esc(citacao(r, base))}</p>")
     return pagina(d.get("titulo") or "Registro", corpo,
                   trilha=[("/", "Início"), ("/#colecoes", "Coleções"), (f"/fonte/{r['fonte']}", f.nome if f else r["fonte"])])
 
@@ -1068,7 +1208,7 @@ def tabela_execucoes(linhas):
 
 
 def html_atualizacoes(con, p):
-    pag = inteiro(p.get("pagina"), 1)
+    pag = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
     linhas = con.execute("SELECT * FROM execucoes ORDER BY id DESC LIMIT ? OFFSET ?", (POR_PAGINA, (pag - 1) * POR_PAGINA)).fetchall()
     total = con.execute("SELECT COUNT(*) FROM execucoes").fetchone()[0]
     nav = '<div class="pag">' + (f'<a href="?pagina={pag - 1}">← mais novas</a>' if pag > 1 else "") + \
@@ -1084,7 +1224,7 @@ def html_execucao(con, eid, p):
     e = con.execute("SELECT * FROM execucoes WHERE id=?", (eid,)).fetchone()
     if not e:
         return None
-    pag = inteiro(p.get("pagina"), 1)
+    pag = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
     tipo = p.get("tipo")
     w, a = "WHERE e.execucao_id=?", [eid]
     if tipo:
@@ -1141,22 +1281,25 @@ def html_compras(d):
                       '<th class="n">Contratos</th><th class="n">Contratado</th><th class="n">Atas</th>'
                       '<th class="n">Aditivos</th><th class="n">Portal local</th></tr></thead><tbody>')
         for r in d["serie"]:
+            sem_c = f' <span class="meta">({r["contratos_sem_valor"]} sem valor)</span>' if r.get("contratos_sem_valor") else ""
             partes.append(f'<tr><td><a href="?ano={r["ano"]}">{r["ano"]}</a></td><td class="n">{r["licitacoes"]}</td>'
-                          f'<td class="n">{reais(r["valor_homologado"])}</td><td class="n">{r["contratos"]}</td>'
-                          f'<td class="n">{reais(r["valor_contratado"])}</td><td class="n">{r["atas"]}</td>'
+                          f'<td class="n">{reais(r["valor_homologado"]) or "—"}</td><td class="n">{r["contratos"]}</td>'
+                          f'<td class="n">{reais(r["valor_contratado"]) or "—"}{sem_c}</td><td class="n">{r["atas"]}</td>'
                           f'<td class="n">{r["aditivos"]}</td><td class="n">{r["licitacoes_portal"]}</td></tr>')
-        partes.append('</tbody></table></div>')
+        partes.append('</tbody></table></div><p class="meta">Homologado soma só as licitações que já têm valor '
+                      'homologado (as demais costumam estar em andamento, desertas ou fracassadas). “—” indica que '
+                      'nenhuma tinha valor, não zero. Aditivos contam no ano do termo.</p>')
     if d["modalidades"]:
         partes.append(f'<h2>Modalidades em {esc(ano)}</h2><table><thead><tr><th>Modalidade</th><th class="n">Processos</th>'
                       '<th class="n">Estimado</th><th class="n">Homologado</th></tr></thead><tbody>')
         for m in d["modalidades"]:
             partes.append(f'<tr><td>{esc(m["modalidade"])}</td><td class="n">{m["licitacoes"]}</td>'
-                          f'<td class="n">{reais(m["valor_estimado"])}</td><td class="n">{reais(m["valor_homologado"])}</td></tr>')
+                          f'<td class="n">{reais(m["valor_estimado"]) or "—"}</td><td class="n">{reais(m["valor_homologado"]) or "—"}</td></tr>')
         partes.append('</tbody></table>')
     if d["fornecedores"]:
         partes.append(f'<h2>Maiores contratados em {esc(ano)} (PNCP × TCE-SP)</h2><div style="overflow:auto"><table>'
                       '<thead><tr><th>Fornecedor</th><th>Documento</th><th class="n">Contratos</th>'
-                      '<th class="n">Contratado (PNCP)</th><th class="n">Aditivos</th><th class="n">Pago no TCE ({esc(ano)})</th></tr></thead><tbody>')
+                      f'<th class="n">Contratado (PNCP)</th><th class="n">Aditivos</th><th class="n">Pago pela Prefeitura em {esc(ano)} (TCE)</th></tr></thead><tbody>')
         for f in d["fornecedores"]:
             doc_cell = esc(f["documento"])
             if f.get("cnpj_digitos"):
@@ -1164,7 +1307,9 @@ def html_compras(d):
             pago_txt = reais(f["pago_tce"]) if f["pago_tce"] is not None else "—"
             partes.append(f'<tr><td>{esc(f["fornecedor"])}</td><td>{doc_cell}</td><td class="n">{f["contratos"]}</td>'
                           f'<td class="n">{reais(f["valor_contratado"])}</td><td class="n">{f["aditivos"]}</td><td class="n">{pago_txt}</td></tr>')
-        partes.append('</tbody></table></div>')
+        partes.append('</tbody></table></div><p class="meta">“Pago” soma todos os pagamentos da Prefeitura ao CNPJ '
+                      'no ano, de qualquer contrato (inclusive de anos anteriores); não é o pago deste contrato. '
+                      'Pagamentos da Câmara e da previdência ficam fora (campo pago_tce_outros_orgaos no JSON).</p>')
     cp = d["conciliacao_portal"]
     partes.append(f'<h2>Conciliação com o portal e Diário Oficial ({esc(ano)})</h2>'
                   f'<p>PNCP: {cp["pncp_licitacoes"]} licitações, {cp["pncp_contratos"]} contratos, {cp["pncp_atas"]} atas, {cp["pncp_aditivos"]} aditivos. '
@@ -1174,7 +1319,15 @@ def html_compras(d):
     if ir:
         partes.append(f'<h2>Itens e preços unitários no PNCP ({esc(ano)})</h2>'
                       f'<p>Itens coletados: <b>{ir["total_itens"]}</b> · Homologados com fornecedor: <b>{ir["itens_homologados"]}</b> '
-                      f'· Total homologado: <b>{reais(ir["valor_homologado_total"])}</b>.</p>')
+                      f'· Total homologado: <b>{reais(ir["valor_homologado_total"])}</b>.</p>'
+                      + (f'<p class="alerta">{len(ir["compras_que_nao_fecham"])} compra(s) com soma dos itens diferente '
+                         f'do homologado da licitação: '
+                         + ", ".join(f'<a href="/registro/{x["licitacao_id"]}">{esc(x["compra"])}</a> '
+                                     f'({reais(x["diferenca"])})' for x in ir["compras_que_nao_fecham"][:10]) + '.</p>'
+                         if ir.get("compras_que_nao_fecham") else "")
+                      + (f'<p class="meta">{ir["itens_com_resultado_indisponivel"]} item(ns) marcados com resultado no PNCP '
+                         f'vieram sem o resultado; ficaram sem valor homologado.</p>'
+                         if ir.get("itens_com_resultado_indisponivel") else ""))
     partes.append(f'<h2>Pontos para conferência ({len(d["alertas"])})</h2>'
                   '<p class="sub">Alerta indica divergência de cadastro ou prazo para conferir no processo; não prova irregularidade.</p>')
     if d["alertas"]:
@@ -1203,7 +1356,8 @@ def html_sobre(base):
           ("/api/registros?fonte=pncp_contratos&q=merenda", "busca por palavras (sem acento, todas precisam aparecer)"),
           ("/api/registros?fonte=tce_despesas&pessoa=NOME&desde=2026-01-01&ordem=-valor", "filtros por fornecedor, período e ordem"),
           ("/api/registros/1", "um item completo, com todas as versões que já teve"),
-          ("/api/resumo?fonte=tce_despesas&agrupar=pessoa&desde=2026-01-01", "soma por fornecedor (também: orgao, mes, ano, evento, modalidade...)"),
+          ("/api/resumo?fonte=tce_despesas&evento=Valor+Pago&agrupar=pessoa&desde=2026-01-01", "quanto foi pago a cada fornecedor (também: orgao, mes, ano, evento, modalidade...). Em despesas, sempre escolha um evento"),
+          ("/api/resumo?fonte=tce_despesas&evento=Valor+Pago&agrupar=orgao&desde=2026-01-01", "quanto cada órgão pagou (Prefeitura, Câmara, previdência)"),
           ("/api/saude", "situação de cada fonte: em dia, atrasada ou com falha"),
           ("/api/execucoes", "registro de coletas"),
           ("/api/auditoria/verificar", "recalcula e confere toda a cadeia de hashes"),
@@ -1219,7 +1373,8 @@ o que ainda falta. Só usa a biblioteca padrão do Python 3.</p>
 <h2>Fontes</h2><ul>{"".join(f"<li><b>{esc(f.nome)}</b>: {esc(f.publicador)}. {esc(f.descricao)}</li>" for f in FONTES.values())}</ul>
 <h2>Imagens</h2><ul>{"".join(f'<li><a href="{u}">{esc(n)}</a>: {esc(c)}.</li>' for n, c, u in IMAGENS)}</ul>
 <h2>Privacidade</h2><p>Pessoas físicas aparecem só com o código do TCE ou com o CPF mascarado (***.123.456-**), como no
-Portal da Transparência federal.</p>
+Portal da Transparência federal. O mascaramento vale também para CPF escrito dentro do nome do fornecedor ou do objeto,
+em todas as páginas, na API e no CSV. Não é possível buscar por CPF completo.</p>
 <h2>API para programas e agentes de IA</h2>
 <p>Tudo é JSON, sem chave de acesso, só leitura. Endereço base: <code>{esc(base)}</code>.
 Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, desde, ate</code> (AAAA-MM-DD),
@@ -1228,7 +1383,12 @@ Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, desde
 <h2>Como conferir a auditoria</h2>
 <p>Cada versão de um item é guardada pelo SHA-256 do seu JSON canônico (chaves ordenadas, UTF-8, sem espaços).
 Cada coleta tem um selo SHA-256 que cobre seus números, a lista de eventos, os hashes dos arquivos brutos e o selo da
-coleta anterior. Mudar qualquer coisa no passado quebra a cadeia, e <a href="/api/auditoria/verificar">/api/auditoria/verificar</a> aponta onde.</p>"""
+coleta anterior. Mudar qualquer coisa no passado quebra a cadeia, e <a href="/api/auditoria/verificar">/api/auditoria/verificar</a> aponta onde.
+A verificação também reconstrói o estado atual de cada item a partir dos eventos selados e confere se o valor, a data, o
+órgão e o fornecedor exibidos são os da versão guardada.</p>
+<p>Limite: quem controla o servidor poderia apagar as últimas coletas inteiras e deixar uma cadeia menor, mas íntegra.
+Para pegar isso, guarde de tempos em tempos o selo atual de <a href="/api/auditoria/selo">/api/auditoria/selo</a>
+fora daqui (num e-mail, num repositório, no arquivo da internet) e compare depois.</p>"""
     return pagina("Sobre e API", corpo)
 
 
@@ -1269,17 +1429,21 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 - GET /api/temas?ano=2025 : cinco áreas, variação, valores por habitante, conferência com o TCE e último Censo de esgoto. Sem ano usa a última DCA. Leia metodo, base e esgotamento.ano. Em tesouro_dca e ibge_esgoto use medida e unidade, sem somar subtotais. contas contém IDs para /api/registros/{{id}}.
 - GET /api/painel?ano=2025 : população, PIB nominal em BRL, receitas, repasses_correntes (total, FPM, SUS, FNDE) e pagamentos mensais. Sem ano usa o último disponível. Totais só para meses_comuns. null significa indisponível. Confira metodo.
 - Em ibge_cidade use dados.medida e dados.unidade. Janeiro indica o ano de referência. valor fica nulo para não somar indicadores com transações.
-- GET /api/resumo : totais agrupados. agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros
+- GET /api/resumo : totais agrupados. agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros. total vem null (com aviso) quando a soma misturaria coisas diferentes: em tce_despesas passe evento=Valor+Pago (ou agrupe por evento); sem fonte não há soma. itens_sem_valor não entram no total
+- Em /api/registros, soma_valor segue a mesma regra (null com soma_aviso). valores_ausentes conta itens sem valor, que ficam fora da soma; soma_parcial=true quando há ausentes
 - GET /api/saude : situação de cada fonte (última coleta boa, atraso, motivo de falha)
 - GET /api/execucoes e /api/execucoes/{{id}} : registro de coletas e eventos
-- GET /api/auditoria/verificar : confere a cadeia de hashes
+- GET /api/auditoria/verificar : confere a cadeia de hashes e se o estado atual de cada item é o que os eventos selados produzem (resultado guardado por até 10 min)
+- GET /api/auditoria/selo : último selo da cadeia, para guardar fora do servidor e comparar depois
 
 ## Como usar bem
 - Campos comuns em todo item: data, valor (reais, float), orgao, pessoa (fornecedor), titulo, link (página na origem).
 - Em tce_despesas, o mesmo empenho aparece em vários eventos (Empenhado, Valor Liquidado, Valor Pago, Anulação, Reforço). Para saber quanto foi pago, filtre evento=Valor+Pago ou agrupe por evento; não some todos os eventos juntos.
 - Em tce_receitas, valores negativos são deduções (por exemplo, a parte do ICMS e do FPM que vai para o FUNDEB).
 - Itens com removido_na_origem=true sumiram da fonte; são mantidos como histórico.
-- Antes de publicar um número, confira no link de origem do item e cite a fonte e a data da coleta.
+- Antes de publicar um número, confira no link de origem do item e cite a fonte e a data da coleta. /api/registros/{id} traz o campo citacao pronto.
+- CPF aparece sempre mascarado (***.456.789-**), inclusive dentro de nomes; busca por CPF completo é recusada.
+- Parâmetros inválidos (valor_min=abc, desde=05/2026) dão erro 400 com a explicação: o filtro nunca é ignorado em silêncio.
 """
 
 
@@ -1298,18 +1462,62 @@ def api_indice(base):
                 "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, desde, ate, valor_min, valor_max, "
                                   "escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
                 "/api/registros/{id}": "item completo com histórico",
-                "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros",
+                "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros. "
+                               "Em tce_despesas exige evento (ou agrupar=evento) para haver total",
                 "/api/saude": "situação de cada fonte: última coleta, última coleta boa, atraso e motivo de falha",
                 "/api/execucoes": "registro de coletas (parâmetros: fonte, limite, pagina)",
                 "/api/execucoes/{id}": "uma coleta e seus eventos (parâmetros: tipo, limite, pagina)",
-                "/api/auditoria/verificar": "recalcula a cadeia de hashes"},
+                "/api/auditoria/verificar": "recalcula a cadeia de hashes e confere o estado atual contra os eventos",
+                "/api/auditoria/selo": "último selo da cadeia, para guardar fora do servidor"},
             "fontes": list(FONTES)}
 
 
 # ---------------------------------------------------------------- HTTP
 
+VAGAS = threading.BoundedSemaphore(PEDIDOS_SIMULTANEOS)
+_AUDITORIA = {"chave": None, "quando": 0.0, "resultado": None}
+_AUDITORIA_TRAVA = threading.Lock()
+# O site não usa JavaScript: a política proíbe script de qualquer origem e só permite os recursos do próprio site.
+CSP = ("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+
+
+def auditoria(con):
+    """Verificação completa da cadeia, guardada por AUDITORIA_CACHE_S e refeita na hora se entrou coleta nova.
+    Uma por vez, sem fila: enquanto uma roda, os outros pedidos recebem na hora o último resultado (com
+    "em_andamento": true) ou None se ainda não há nenhum. Assim pedidos repetidos não ocupam as vagas do site."""
+    if not _AUDITORIA_TRAVA.acquire(blocking=False):
+        if _AUDITORIA.get("resultado") is None:
+            return None
+        return {**_auditoria_pronta(), "em_andamento": True}
+    try:
+        chave = tuple(con.execute("SELECT COUNT(*), MAX(id), (SELECT hash FROM execucoes ORDER BY id DESC LIMIT 1) "
+                                  "FROM execucoes").fetchone())
+        agora_s = time.time()
+        if _AUDITORIA["chave"] != chave or agora_s - _AUDITORIA["quando"] > AUDITORIA_CACHE_S:
+            _AUDITORIA.update(chave=chave, quando=agora_s, resultado=banco.verificar_cadeia(con))
+        return _auditoria_pronta()
+    finally:
+        _AUDITORIA_TRAVA.release()
+
+
+def _auditoria_pronta():
+    r, quando = _AUDITORIA["resultado"], _AUDITORIA["quando"]
+    return {**r, "verificado_em": dt.datetime.fromtimestamp(quando).astimezone().isoformat(timespec="seconds"),
+            "reaproveitado_ate": dt.datetime.fromtimestamp(quando + AUDITORIA_CACHE_S).astimezone().isoformat(timespec="seconds")}
+
+
+def selo_atual(con, base):
+    e = con.execute("SELECT id, fonte, inicio, status, hash FROM execucoes ORDER BY id DESC LIMIT 1").fetchone()
+    return {"execucao": dict(e) if e else None,
+            "como_usar": "Guarde este selo fora do servidor (data, número da execução e hash). Depois confira que a "
+                         "execução continua lá com o mesmo hash e que " + base + "/api/auditoria/verificar responde ok. "
+                         "Se a execução sumiu ou mudou, o histórico foi reescrito."}
+
+
 class Manipulador(BaseHTTPRequestHandler):
     server_version = "AcervoTransparencia/1.0"
+    timeout = 60            # conexão parada (leitura lenta do pedido) não segura uma thread para sempre
 
     def log_message(self, fmt, *args):
         print(f"{self.address_string()} {fmt % args}", flush=True)
@@ -1321,12 +1529,18 @@ class Manipulador(BaseHTTPRequestHandler):
             proto = "http"
         return f"{proto}://{self.headers.get('Host', 'localhost')}"
 
-    def enviar(self, status, corpo, tipo="text/html; charset=utf-8", extra=None):
+    def enviar(self, status, corpo, tipo="text/html; charset=utf-8", extra=None, mascarado=False):
+        if isinstance(corpo, str) and not mascarado:
+            corpo = mascarar_texto(corpo)      # última barreira: nenhum CPF completo sai do site
         dados = corpo.encode("utf-8") if isinstance(corpo, str) else corpo
         self.send_response(status)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(dados)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        if tipo.startswith("text/html"):
+            self.send_header("Content-Security-Policy", CSP)
         if "Cache-Control" not in (extra or {}):
             self.send_header("Cache-Control", "no-cache")
         for k, v in (extra or {}).items():
@@ -1336,7 +1550,9 @@ class Manipulador(BaseHTTPRequestHandler):
             self.wfile.write(dados)
 
     def json(self, obj, status=200):
-        self.enviar(status, json.dumps(obj, ensure_ascii=False, indent=1), "application/json; charset=utf-8")
+        # Mascara campo a campo (e não o texto do JSON) para não tocar em números.
+        self.enviar(status, json.dumps(mascarar_obj(obj), ensure_ascii=False, indent=1),
+                    "application/json; charset=utf-8", mascarado=True)
 
     def do_HEAD(self):
         self.do_GET()
@@ -1345,16 +1561,32 @@ class Manipulador(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         caminho = url.path.rstrip("/") or "/"
         p = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
-        con = banco.conectar(somente_leitura=True)
+        api = caminho.startswith("/api")
+        if not VAGAS.acquire(timeout=ESPERA_VAGA_S):
+            msg = "servidor ocupado; tente de novo em instantes"
+            return (self.json({"erro": msg}, 503) if api
+                    else self.enviar(503, pagina("Ocupado", f"<h1>Servidor ocupado</h1><p>{msg}.</p>")))
+        con = None
         try:
+            con = banco.conectar(somente_leitura=True)
+            if caminho != "/api/auditoria/verificar":
+                limite = time.monotonic() + CONSULTA_MAX_S
+                con.set_progress_handler(lambda: time.monotonic() > limite, 20000)
             self.rotear(con, caminho, p)
         except ValueError as e:
-            self.json({"erro": str(e)}, 400) if caminho.startswith("/api") else self.enviar(400, pagina("Erro", f"<h1>Pedido inválido</h1><p>{esc(e)}</p>"))
+            self.json({"erro": str(e)}, 400) if api else self.enviar(400, pagina("Erro", f"<h1>Pedido inválido</h1><p>{esc(e)}</p>"))
+        except sqlite3.OperationalError as e:
+            if "interrupt" not in str(e):
+                raise
+            msg = f"a consulta passou de {CONSULTA_MAX_S} s e foi interrompida; use filtros mais específicos"
+            self.json({"erro": msg}, 503) if api else self.enviar(503, pagina("Erro", f"<h1>Consulta longa demais</h1><p>{msg}.</p>"))
         except Exception as e:  # noqa: BLE001
             print("ERRO", caminho, repr(e), flush=True)
-            self.json({"erro": "erro interno"}, 500) if caminho.startswith("/api") else self.enviar(500, pagina("Erro", "<h1>Erro interno</h1>"))
+            self.json({"erro": "erro interno"}, 500) if api else self.enviar(500, pagina("Erro", "<h1>Erro interno</h1>"))
         finally:
-            con.close()
+            if con is not None:
+                con.close()
+            VAGAS.release()
 
     def rotear(self, con, c, p):
         m = re.fullmatch
@@ -1413,7 +1645,7 @@ class Manipulador(BaseHTTPRequestHandler):
         if x := m(r"/fonte/([a-z_]+)", c):
             return self.html_ou_404(html_fonte(con, x[1], p))
         if x := m(r"/registro/(\d+)", c):
-            return self.html_ou_404(html_registro(con, int(x[1])))
+            return self.html_ou_404(html_registro(con, int(x[1]), self.base()))
         if x := m(r"/atualizacoes/(\d+)", c):
             return self.html_ou_404(html_execucao(con, int(x[1]), p))
         # ---------- API
@@ -1423,22 +1655,25 @@ class Manipulador(BaseHTTPRequestHandler):
             return self.json({"fontes": info_fontes(con)})
         if c == "/api/registros":
             limite = inteiro(p.get("limite"), POR_PAGINA, 1, LIMITE_MAX)
-            total, soma, pag, linhas = buscar_registros(con, p, limite)
+            total, soma, pag, linhas, info = buscar_registros(con, p, limite)
             if p.get("formato") == "csv":
                 return self.csv(linhas)
             return self.json({"total": total, "soma_valor": round(soma, 2) if soma is not None else None,
+                              "soma_aviso": info["aviso"], "valores_ausentes": info["valores_ausentes"],
+                              "soma_parcial": info["parcial"],
                               "pagina": pag, "limite": limite, "paginas": max(1, -(-total // limite)),
                               "registros": [registro_json(r, p.get("completo", "1") != "0") for r in linhas]})
         if x := m(r"/api/registros/(\d+)", c):
             r = con.execute("SELECT r.*, v.dados FROM registros r JOIN versoes v ON v.hash=r.hash WHERE r.id=?", (int(x[1]),)).fetchone()
             if not r:
                 return self.json({"erro": "não encontrado"}, 404)
-            return self.json({**registro_json(r), "historico": historico(con, r["id"])})
+            return self.json({**registro_json(r), "citacao": citacao(r, self.base()),
+                              "relacionados": relacionados(con, r), "historico": historico(con, r["id"])})
         if c == "/api/resumo":
             return self.json(resumo(con, p))
         if c == "/api/execucoes":
             limite = inteiro(p.get("limite"), POR_PAGINA, 1, LIMITE_MAX)
-            pag = inteiro(p.get("pagina"), 1)
+            pag = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
             w, a = ("WHERE fonte=?", [p["fonte"]]) if p.get("fonte") else ("", [])
             linhas = con.execute(f"SELECT * FROM execucoes {w} ORDER BY id DESC LIMIT ? OFFSET ?", [*a, limite, (pag - 1) * limite])
             return self.json({"execucoes": [{**dict(e), "escopos": json.loads(e["escopos"]), "brutos": json.loads(e["brutos"])} for e in linhas]})
@@ -1447,7 +1682,7 @@ class Manipulador(BaseHTTPRequestHandler):
             if not e:
                 return self.json({"erro": "não encontrado"}, 404)
             limite = inteiro(p.get("limite"), 200, 1, 2000)
-            pag = inteiro(p.get("pagina"), 1)
+            pag = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
             w, a = "WHERE e.execucao_id=?", [e["id"]]
             if p.get("tipo"):
                 w += " AND e.tipo=?"; a.append(p["tipo"])
@@ -1457,7 +1692,12 @@ class Manipulador(BaseHTTPRequestHandler):
             return self.json({**dict(e), "escopos": json.loads(e["escopos"]), "brutos": json.loads(e["brutos"]),
                               "eventos": [dict(v) for v in evs], "pagina": pag, "limite": limite})
         if c == "/api/auditoria/verificar":
-            return self.json(banco.verificar_cadeia(con))
+            r = auditoria(con)
+            if r is None:
+                return self.json({"erro": "verificação em andamento; tente de novo em um minuto"}, 503)
+            return self.json(r)
+        if c == "/api/auditoria/selo":
+            return self.json(selo_atual(con, self.base()))
         if c.startswith("/api"):
             return self.json({"erro": "endereço não existe", "veja": "/api"}, 404)
         self.enviar(404, pagina("Não encontrado", "<h1>Página não encontrada</h1><p><a href='/'>Voltar ao acervo</a></p>"))
@@ -1469,14 +1709,14 @@ class Manipulador(BaseHTTPRequestHandler):
 
     def csv(self, linhas):
         buf = io.StringIO()
-        dados = [json.loads(r["dados"]) for r in linhas]
+        dados = [mascarar_obj(json.loads(r["dados"])) for r in linhas]      # campo a campo, como no JSON
         campos = ["id", "fonte", "removido_na_origem"] + sorted({k for d in dados for k in d})
         w = csv.DictWriter(buf, fieldnames=campos, extrasaction="ignore")
         w.writeheader()
         for r, d in zip(linhas, dados):
             w.writerow({"id": r["id"], "fonte": r["fonte"], "removido_na_origem": r["removido"], **d})
         self.enviar(200, "﻿" + buf.getvalue(), "text/csv; charset=utf-8",
-                    {"Content-Disposition": 'attachment; filename="acervo.csv"'})
+                    {"Content-Disposition": 'attachment; filename="acervo.csv"'}, mascarado=True)
 
 
 def main():

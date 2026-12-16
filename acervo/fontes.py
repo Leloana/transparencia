@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 from .novas_fontes import baixar_url  # noqa: F401 (uma implementação só, usada por todas as fontes)
+from .novas_fontes import paginar_pncp, sem_repetidas
 from .servicos import Atendimentos, Escola, Servidores, Sinisa, baixar_consultas, limpar_consultas
 from .novas_fontes import (
     CNESEstabelecimentos,
@@ -234,17 +235,7 @@ class _PNCP:
         return [str(hoje.year - 1), str(hoje.year)] if hoje.month == 1 else [str(hoje.year)]
 
     def paginar(self, endpoint, params):
-        out, pag = [], 1
-        while True:
-            b = baixar_url(f"{self.base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50})
-            if not b:
-                break
-            j = json.loads(b.decode("utf-8"))
-            out += j.get("data") or []
-            if not j.get("data") or j.get("paginasRestantes", 0) == 0:
-                break
-            pag += 1
-        return out
+        return paginar_pncp(endpoint, params, self.base)
 
     @staticmethod
     def periodo(escopo):
@@ -298,7 +289,7 @@ class PNCPContratos(_PNCP):
                 "link": f"https://pncp.gov.br/app/contratos/{self.cnpj}/{c.get('anoContrato')}/{c.get('sequencialContrato')}",
             }
             itens.append((c["numeroControlePNCP"], d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return sem_repetidas(sorted(itens, key=lambda x: x[0]), "contrato")
 
 
 class PNCPLicitacoes(_PNCP):
@@ -348,7 +339,7 @@ class PNCPLicitacoes(_PNCP):
                 "link": f"https://pncp.gov.br/app/editais/{self.cnpj}/{c.get('anoCompra')}/{c.get('sequencialCompra')}",
             }
             itens.append((c["numeroControlePNCP"], d))
-        return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
+        return sem_repetidas(sorted(itens, key=lambda x: x[0]), "compra")
 
 
 class IBGECidade:

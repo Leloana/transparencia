@@ -174,7 +174,30 @@ Cuidados que valem para todas as fontes:
 - A resposta bruta de cada fonte fica em `dados/brutos/AAAA/MM/DD/` (gzip), com o SHA-256 anotado.
 - Cada coleta tem um selo que inclui o selo da anterior (cadeia). Editar o passado quebra a cadeia.
 - Conferir: `python3 -m acervo.coletar --verificar` ou abrir `/api/auditoria/verificar`. O cron confere todo domingo.
-- Proteção contra falha da origem: se mais da metade de um mês/ano some de uma vez, a remoção não é aplicada e a coleta fica como `alerta`.
+  A conferência refaz, item por item, o estado atual a partir dos eventos: o ponteiro de `registros` precisa ser o
+  último `hash_depois`, a primeira versão precisa ser `novo`, cada `hash_antes` precisa casar com a versão anterior e as
+  colunas `data`, `valor`, `orgao`, `pessoa` e `titulo` precisam bater com o JSON guardado. Mudar a tabela `registros`
+  à mão aparece como problema, mesmo com a cadeia de selos intacta.
+- Limite: a cadeia prova que o histórico não foi editado depois de selado, mas não prova sozinha que ninguém
+  recalculou tudo. Para isso, guarde fora do servidor o selo de `/api/auditoria/selo` (último hash) de tempos em tempos
+  e compare depois. A resposta do `/api/auditoria/verificar` fica guardada por 10 minutos (`verificado_em`); pedido que chega
+  enquanto uma verificação roda leva o último resultado (`em_andamento: true`) ou 503, sem ocupar o site.
+- Proteção contra coleta incompleta: antes de gravar, `conferir()` compara a resposta com os itens ativos do mesmo
+  período. Se 50% ou mais dos itens ativos (com pelo menos 2) não vieram, o período inteiro não é gravado e a coleta
+  fica como `alerta`. Resposta vazia nunca remove nada, nem com `--forcar`.
+
+### Dados pessoais
+
+CPF de pessoa física aparece nas origens (carimbos de assinatura digital, MEI com o CPF no nome). A partir desta versão
+(`acervo/privacidade.py`):
+
+- a coleta grava o item já com o CPF mascarado (`***.456.789-**`): CPF com pontuação sempre, 11 dígitos soltos só se
+  os dígitos verificadores fecham (para não estragar números de processo e afins);
+- o site, a API JSON e o CSV mascaram de novo na saída, então versões antigas guardadas também saem mascaradas;
+- busca por CPF é recusada (400);
+- links da origem (`link`, `sistema_origem`, `painel`) não são alterados.
+
+As versões antigas com CPF ficam no banco e nos brutos, porque apagá-las quebraria a cadeia. Ver o `TODO.md`.
 
 ## Quando uma origem muda ou quebra
 
@@ -193,6 +216,14 @@ A regra é uma só: coleta ruim não substitui coleta boa. O site segue mostrand
   os dados são de uma coleta anterior; `/api/saude` traz o mesmo em JSON para monitorar. O prazo de atraso de cada
   fonte sai das linhas de agendamento do `instalar.sh` (3 dias para agenda diária, 10 para semanal, 40 para mensal).
 - Limite conhecido: período novo, sem nada no acervo para comparar, não tem como ser conferido.
+- `--forcar` pula toda a conferência do período (campos, chave e remoção em massa). Use só depois de olhar o bruto.
+- Fontes PNCP conferem `totalRegistros` com o que foi lido nas páginas. Item repetido igual é descartado; repetido
+  com conteúdo diferente derruba a coleta (erro), em vez de virar `#2` e somar em dobro.
+- Códigos de saída do `coletar`: `0` tudo certo (ou nada a fazer), `1` todas as fontes falharam, `2` parcial,
+  `75` outra coleta já está rodando (trava ocupada).
+- Prazo: coleta de rotina tem `--prazo 120` (minutos) por padrão. Passado o prazo, os períodos que faltam ficam
+  pendentes como "não tentado: prazo da fonte esgotado" e não contam como tentativa falha. `--desde`, `--escopos`,
+  `--novas` e `--pendentes` não têm prazo, a não ser que `--prazo` seja passado.
 
 A busca geral (`/busca` e `/api/registros` sem `fonte`) traz só Taquarituba. As coleções das cidades vizinhas
 (`regiao`, `itai_diario`, `itai_licitacoes`) existem para a comparação e só vêm quando pedidas pelo nome.
@@ -205,7 +236,7 @@ tipos nunca foram coletados e pede só os períodos deles.
 Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
 
 - Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
-- API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/saude`, `/api/auditoria/verificar`
+- API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/saude`, `/api/auditoria/verificar`, `/api/auditoria/selo`
 - Para agentes: `/llms.txt` explica tudo em texto curto (fontes, endpoints, par página/API e link deste repositório).
   A página inicial tem a seção "Para agentes de IA e programas" e um JSON-LD `DataCatalog` com as coleções que têm dados.
   `/robots.txt` e `/sitemap.xml` apontam os mesmos caminhos.
@@ -221,6 +252,24 @@ Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8
 - O menu, o guia da página inicial, o `/llms.txt`, o `/api` e o sitemap saem da lista `GUIA` em `acervo/servidor.py`.
   As coleções da página inicial são agrupadas por assunto em `GRUPOS`. Fonte nova sem grupo aparece em "Outras".
 
+### Regras das somas
+
+- Soma só sai quando os valores são do mesmo tipo. Sem `fonte`, `/api/registros` e `/api/resumo` não somam.
+- `tce_despesas` só soma com `evento` (Empenhado, Valor Liquidado, Valor Pago, Anulação, Reforço não se somam entre si)
+  ou com `agrupar=evento`. `pncp_licitacoes` e `pncp_itens` não somam (estimado e homologado misturados).
+- Quando a soma não sai, `soma_valor` fica `null` e `soma_aviso` diz o porquê. Itens sem valor não viram zero:
+  `valores_ausentes` conta quantos e `soma_parcial` avisa que o total é só dos conhecidos.
+- `/api/compras`: "pago pela Prefeitura" usa só o órgão Prefeitura do TCE (Câmara e Caixa de Aposentadoria vêm à parte
+  em `pago_tce_outros_orgaos`); aditivos contam pelo ano do termo; itens comparam o homologado da licitação com a soma
+  dos itens e avisam quando não fecha.
+- Filtros inválidos (`valor_min=abc`, data em formato desconhecido) dão 400 em vez de comparar texto.
+- `/api/registros/<id>` traz `citacao` (como citar) e `relacionados` (outros eventos do mesmo empenho no TCE).
+
+### Limites de uso
+
+No máximo 8 pedidos ao mesmo tempo (os demais esperam 15 s e recebem 503), consulta cortada em 30 s (503), busca com
+até 200 caracteres e 10 termos, página até 20000. As respostas têm CSP sem script, `nosniff` e `Referrer-Policy`.
+
 ## Deploy
 
 O código vive em https://github.com/Leloana/transparencia, e o servidor tem um clone em `~/transparencia`.
@@ -229,7 +278,11 @@ se houver commit novo, faz `git pull --ff-only` e `instalar.sh`. Basta dar `git 
 
 - Se o site não subir com o código novo, ele volta sozinho para a versão anterior e não tenta de novo
   aquele commit: corrija e envie um commit novo.
-- Se alguém editou arquivos direto no servidor, ele não apaga nada: para e avisa no log.
+- Se alguém editou arquivos direto no servidor, ele não apaga nada: para, cria `dados/.deploy_bloqueado` e avisa no log
+  uma vez por commit. Quando o clone volta a ficar limpo, a marca some sozinha.
+- Depois de subir, `instalar.sh` roda `python3 -m acervo.checar_site` (página inicial, `/api`, `/api/painel`,
+  `/api/saude`). Se falhar, o deploy conta como falho e volta para a versão anterior. `servidor.sh` (cron) usa
+  `checar_site --vivo` para reiniciar o site travado, não só o processo morto.
 - Log: `tail -f ~/transparencia/dados/logs/deploy.log`
 
 Para não esperar os 5 minutos:
@@ -247,9 +300,16 @@ mistura o código com o do Windows e deixa o Git do servidor sujo.
 tail -f ~/transparencia/dados/logs/coleta.log      # acompanhar coletas
 ~/transparencia/coletar.sh --fontes tce_despesas    # coletar agora
 cd ~/transparencia && python3 -m acervo.coletar --verificar
+cd ~/transparencia && python3 -m acervo.manutencao       # diagnóstico só de leitura (CPF, remoções, datas, itens)
 ```
 
+`acervo.manutencao` não muda nada. A única opção que grava é `--aplicar-busca`, que reescreve a coluna `busca`
+(índice de pesquisa, fora dos selos) já com o CPF mascarado. Faça cópia do banco antes.
+
 ## Testar no Windows
+
+`python -B -W error -m unittest` roda os testes (128, um deles só no Linux). `test_reviews.py` cobre as correções das
+revisões de 16/12/2026 (ver `IMPLEMENTACAO-REVIEWS.md`), inclusive o site de ponta a ponta num banco temporário.
 
 ```powershell
 $env:ACERVO_DADOS = "$env:TEMP\acervo"; python -B -m acervo.coletar --fontes pncp_contratos; python -B -m acervo.servidor --host 127.0.0.1

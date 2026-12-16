@@ -137,15 +137,25 @@ def temas(con, ano=None):
             ORDER BY r.valor DESC
         """, (f"{ano}-01-01", f"{ano}-12-31")).fetchall()
         if em_rows:
-            tot_em = round(sum(r["valor"] or 0 for r in em_rows), 2)
-            por_autor = {}
+            # Lançamento sem valor na origem é desconhecido, não R$ 0: com algum faltando o total vira null
+            # (total_conhecido traz a soma dos que têm valor, identificada como parcial).
+            sem_valor = sum(1 for r in em_rows if r["valor"] is None)
+            conhecido = round(sum(r["valor"] for r in em_rows if r["valor"] is not None), 2)
+            por_autor, autor_incompleto = {}, set()
             for r in em_rows:
                 au = r["pessoa"] or "Sem informação"
                 por_autor[au] = round(por_autor.get(au, 0.0) + (r["valor"] or 0), 2)
+                if r["valor"] is None:
+                    autor_incompleto.add(au)
             emendas_ano = {
-                "total_pago": tot_em,
+                "total_pago": None if sem_valor else conhecido,
+                "total_conhecido": conhecido,
+                "registros_sem_valor": sem_valor,
+                "total_parcial": bool(sem_valor),
                 "registros": len(em_rows),
-                "por_autor": sorted([{"autor": k, "valor": v} for k, v in por_autor.items()], key=lambda x: -x["valor"]),
+                "por_autor": sorted([{"autor": k, "valor": None if k in autor_incompleto else v,
+                                      "valor_conhecido": v} for k, v in por_autor.items()],
+                                    key=lambda x: -x["valor_conhecido"]),
                 "itens": [{"id": r["id"], "autor": r["pessoa"], "favorecido": r["orgao"],
                            "valor": r["valor"], "acao": json.loads(r["dados"]).get("acao")} for r in em_rows[:25]],
             }
