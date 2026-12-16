@@ -179,3 +179,32 @@ class TestSaude(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBuscaSoTaquarituba(unittest.TestCase):
+    def test_busca_geral_exclui_vizinhos(self):
+        con = _db(self)
+        for i, fonte in enumerate(("tce_despesas", "itai_diario", "itai_licitacoes", "regiao")):
+            con.execute("INSERT INTO versoes VALUES (?, '{}')", (str(i),))
+            con.execute("INSERT INTO registros(fonte, chave, escopo, hash, titulo, busca, primeira_execucao, "
+                        "ultima_execucao, alterado_em) VALUES (?,?,?,?,?,'obra',1,1,'x')",
+                        (fonte, "3521804-x" if fonte == "regiao" else "k", "2026", str(i), fonte))
+        self.assertEqual([r["fonte"] for r in servidor.buscar_registros(con, {"q": "obra"}, 50)[3]], ["tce_despesas"])
+        for fonte in ("itai_diario", "regiao"):
+            self.assertEqual([r["fonte"] for r in servidor.buscar_registros(con, {"fonte": fonte}, 50)[3]], [fonte])
+        self.assertEqual(servidor.resumo(con, {"agrupar": "escopo"})["grupos"][0]["itens"], 1)
+        pagina = servidor.html_busca(con, {"fonte": "itai_diario", "q": "obra"})
+        self.assertIn("tce_despesas", pagina)
+        self.assertNotIn('value="itai_diario"', pagina)
+        self.assertNotIn('value="regiao"', pagina)
+        self.assertIn('value="itai_diario"', servidor.html_fonte(con, "itai_diario", {}))
+
+
+class TestEstaticos(unittest.TestCase):
+    def test_arquivos_da_lista_existem_e_tem_credito(self):
+        for nome in servidor.ESTATICOS:
+            self.assertTrue((servidor.PASTA_ESTATICA / nome).is_file(), nome)
+        sobre = servidor.html_sobre("")
+        for nome, credito, url in servidor.IMAGENS:
+            self.assertIn(url, sobre)
+        self.assertIn("CC BY 2.5", servidor.html_inicio(_db(self), {}))

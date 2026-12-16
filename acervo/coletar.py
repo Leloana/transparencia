@@ -55,6 +55,24 @@ def fontes_sem_coleta(con, ids):
     return [i for i in ids if i not in feitas]
 
 
+def escopos_de_tipos_novos(con, fonte, hoje, desde):
+    """Para fonte composta (a regional), os períodos dos tipos de dado que nunca foram coletados.
+    Assim um tipo acrescentado depois ganha a carga histórica no deploy, sem refazer os que já existem."""
+    if not hasattr(fonte, "tipos"):
+        return []
+    vistos = set()
+    for (escopos,) in con.execute(
+            "SELECT escopos FROM execucoes WHERE fonte=? AND status IN ('ok','parcial','alerta')", (fonte.id,)):
+        for e in json.loads(escopos):
+            partes = e.split("-", 2)
+            if len(partes) == 3:
+                vistos.add(partes[1])
+    novos = set(fonte.tipos) - vistos
+    if not novos:
+        return []
+    return [e for e in fonte.escopos_padrao(hoje, desde) if e.count("-") >= 2 and e.split("-", 2)[1] in novos]
+
+
 def guardar_bruto(inicio, fonte_id, escopo, bruto):
     dia = inicio[:10].replace("-", "/")
     rel = f"brutos/{dia}/{inicio[11:19].replace(':', '')}-{fonte_id}-{escopo}.json.gz"
@@ -259,8 +277,12 @@ def main():
         for fid in ids:
             if fid in novas and a.novas:
                 plano.append((fid, None))       # carga completa da fonte
-            elif a.pendentes and (pend := escopos_pendentes(con, fid)):
-                plano.append((fid, pend))
+            else:
+                pend = escopos_pendentes(con, fid) if a.pendentes else []
+                if a.novas:
+                    pend += [e for e in escopos_de_tipos_novos(con, FONTES[fid], hoje, a.desde) if e not in pend]
+                if pend:
+                    plano.append((fid, pend))
         if not plano:
             print(f"[{agora()}] nenhuma fonte nova nem período pendente")
             return

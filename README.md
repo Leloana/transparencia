@@ -40,13 +40,16 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
 | `inep_escola` | Matrículas, docentes, escolas e Ideb (iniciais, finais, médio) | Inep via IBGE | segunda às 04:10 |
 | `fnde_pnae` | Repasses da alimentação escolar (PNAE) por ordem bancária | FNDE / SIMAD | segunda às 04:10 |
 | `fnde_pnate` | Repasses do transporte escolar (PNATE) por ordem bancária | FNDE / SIMAD | segunda às 04:10 |
+| `tce_obras` | Obras em execução, atrasadas ou paralisadas, com contratada e valor (retrato da data-base) | Painel de Obras · TCE-SP | segunda às 04:10 |
+| `transferegov` | Planos de ação de transferências especiais e fundo a fundo, com situação e valores previstos | API do Transferegov | segunda às 04:10 |
 | `sinisa_agua` | Abastecimento de água, perdas e desempenho (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_esgoto` | Rede, tratamento e despesas da prestadora | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_residuos` | Coleta de resíduos, seletiva e despesas (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
 | `sinisa_drenagem` | Drenagem, pavimentação e risco hidrológico (SINISA) | Ministério das Cidades | dia 8 às 02:20 |
 | `tce_iegm` | Índice de Efetividade da Gestão Municipal (IEG-M e 7 dimensões), por exercício desde 2014 | Painel IEG-M · TCE-SP | dia 8 às 02:20 |
 | `cgu_emendas` | Emendas parlamentares federais pagas | Portal da Transparência · CGU | dia 8 às 02:20 |
-| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA com drenagem, PNAE, PNATE, Emendas, TCE mensal, IEG-M, MDS, demografia e economia do IBGE) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
+| `tse_eleicoes` | Resultado oficial de 2024 para prefeito e vereador: comparecimento e votos por candidato | Resultados · TSE | dia 8 às 02:20 |
+| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA com drenagem, PNAE, PNATE, Emendas, TCE mensal, IEG-M, MDS, demografia e economia do IBGE, obras do TCE-SP, Transferegov, resultado eleitoral de 2024, contratos e licitações do PNCP de cada Prefeitura) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
 
 ## Serviços e comparação regional
 
@@ -191,6 +194,12 @@ A regra é uma só: coleta ruim não substitui coleta boa. O site segue mostrand
   fonte sai das linhas de agendamento do `instalar.sh` (3 dias para agenda diária, 10 para semanal, 40 para mensal).
 - Limite conhecido: período novo, sem nada no acervo para comparar, não tem como ser conferido.
 
+A busca geral (`/busca` e `/api/registros` sem `fonte`) traz só Taquarituba. As coleções das cidades vizinhas
+(`regiao`, `itai_diario`, `itai_licitacoes`) existem para a comparação e só vêm quando pedidas pelo nome.
+
+Tipo de dado novo dentro da fonte `regiao` também ganha carga histórica sozinho no deploy: `--novas` olha quais
+tipos nunca foram coletados e pede só os períodos deles.
+
 ## Site e API
 
 Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
@@ -204,6 +213,11 @@ Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8
   JavaScript nem imagem guardada. A coleta de rotina grava, a próxima visita já vê o gráfico novo. Estão em `/painel`
   (ano a ano e mês a mês), `/servicos`, `/compras` e em toda `/fonte/<id>` (itens por ano, seguindo os filtros).
   Lacuna não vira zero: mês ou ano sem dado válido fica sem coluna, e ano incompleto fica fora da série anual.
+- Tela larga: o conteúdo vai até 1360 px, com coleções e seções de texto em duas colunas e gráficos lado a lado da
+  tabela. Abaixo de 1100 px volta a uma coluna, e no celular os gráficos rolam na horizontal.
+- Imagens: bandeira (ícone do navegador e cabeçalho) e foto da cidade na página inicial ficam em `acervo/estatico/`
+  e são servidas em `/favicon.ico` e `/estatico/<arquivo>`, só os nomes da lista `ESTATICOS`. Origem e licença de
+  cada uma estão em `IMAGENS` e aparecem em `/sobre` (a foto é CC BY 2.5 e exige o crédito).
 - O menu, o guia da página inicial, o `/llms.txt`, o `/api` e o sitemap saem da lista `GUIA` em `acervo/servidor.py`.
   As coleções da página inicial são agrupadas por assunto em `GRUPOS`. Fonte nova sem grupo aparece em "Outras".
 

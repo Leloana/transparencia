@@ -38,6 +38,7 @@ from .novas_fontes import (
     TCEResumoRegional,
     TesouroFiscal,
 )
+from .fontes_extra import CNPJ_MUNICIPIO, TCEObras, Transferegov, TSEEleicoes
 from .taquarituba_fontes import (
     CamaraProposicoes,
     CamaraServidores,
@@ -220,6 +221,12 @@ class _PNCP:
     base = "https://pncp.gov.br/api/consulta/v1"
     publicador = "Portal Nacional de Contratações Públicas (PNCP)"
     periodicidade = "diária (os órgãos publicam quando assinam ou abrem a compra)"
+    ibge = "3553807"
+    municipio = "Taquarituba"
+
+    @property
+    def cnpj(self):
+        return CNPJ_MUNICIPIO[self.ibge]
 
     def escopos_padrao(self, hoje, desde=None):
         if desde:
@@ -252,7 +259,7 @@ class PNCPContratos(_PNCP):
 
     def baixar(self, escopo):
         ini, fim = self.periodo(escopo)
-        dados = self.paginar("contratos", {"dataInicial": ini, "dataFinal": fim, "cnpjOrgao": CNPJ_PREFEITURA})
+        dados = self.paginar("contratos", {"dataInicial": ini, "dataFinal": fim, "cnpjOrgao": self.cnpj})
         return json.dumps(dados, ensure_ascii=False).encode("utf-8")
 
     def limpar(self, escopo, bruto):
@@ -288,7 +295,7 @@ class PNCPContratos(_PNCP):
                 "controle_pncp": c.get("numeroControlePNCP"),
                 "controle_compra": c.get("numeroControlePncpCompra"),
                 "informacao_complementar": limpar_texto(c.get("informacaoComplementar")),
-                "link": f"https://pncp.gov.br/app/contratos/{CNPJ_PREFEITURA}/{c.get('anoContrato')}/{c.get('sequencialContrato')}",
+                "link": f"https://pncp.gov.br/app/contratos/{self.cnpj}/{c.get('anoContrato')}/{c.get('sequencialContrato')}",
             }
             itens.append((c["numeroControlePNCP"], d))
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
@@ -306,7 +313,7 @@ class PNCPLicitacoes(_PNCP):
         dados = []
         for cod in self.modalidades:
             dados += self.paginar("contratacoes/publicacao", {
-                "dataInicial": ini, "dataFinal": fim, "cnpj": CNPJ_PREFEITURA, "codigoModalidadeContratacao": cod})
+                "dataInicial": ini, "dataFinal": fim, "cnpj": self.cnpj, "codigoModalidadeContratacao": cod})
         return json.dumps(dados, ensure_ascii=False).encode("utf-8")
 
     def limpar(self, escopo, bruto):
@@ -338,7 +345,7 @@ class PNCPLicitacoes(_PNCP):
                 "controle_pncp": c.get("numeroControlePNCP"),
                 "sistema_origem": c.get("linkSistemaOrigem"),
                 "informacao_complementar": limpar_texto(c.get("informacaoComplementar")),
-                "link": f"https://pncp.gov.br/app/editais/{CNPJ_PREFEITURA}/{c.get('anoCompra')}/{c.get('sequencialCompra')}",
+                "link": f"https://pncp.gov.br/app/editais/{self.cnpj}/{c.get('anoCompra')}/{c.get('sequencialCompra')}",
             }
             itens.append((c["numeroControlePNCP"], d))
         return numerar_repetidas(sorted(itens, key=lambda x: x[0]))
@@ -560,7 +567,7 @@ class Regiao:
     id = "regiao"
     nome = "Municípios vizinhos · indicadores comparáveis"
     descricao = "Dados separados por município, sem inclusão nos totais de Taquarituba."
-    publicador = "IBGE, Inep, Tesouro Nacional, SINISA, FNDE, CGU, MDS, TCE-SP e DATASUS"
+    publicador = "IBGE, Inep, Tesouro Nacional, SINISA, FNDE, CGU, MDS, TCE-SP, PNCP, Transferegov, TSE e DATASUS"
     periodicidade = "Conforme cada série"
     tipos = {"dca": ContasAnuais, "pop": IBGECidade, "escola": Escola,
              "sinisa": Sinisa, "sinisa_agua": SinisaAgua, "sinisa_residuos": SinisaResiduos,
@@ -569,7 +576,13 @@ class Regiao:
              "tce": TCEResumoRegional,
              # Mesmas bases de Taquarituba, guardadas para consulta. Ainda não entram na página /regiao.
              "iegm": TCEIegm, "drenagem": SinisaDrenagem, "pnate": _FNDEPnateRegional,
-             "mds": MDSProtecaoSocial, "demografia": IBGEDemografia, "economia": IBGEEconomiaAgro}
+             "mds": MDSProtecaoSocial, "demografia": IBGEDemografia, "economia": IBGEEconomiaAgro,
+             "obras": TCEObras, "transferegov": Transferegov, "eleicoes": TSEEleicoes,
+             "pncp_contratos": PNCPContratos, "pncp_licitacoes": PNCPLicitacoes}
+
+    # Obras e planos de transferência seguem abertos por anos: o corte de 2022 esconderia obra antiga
+    # ainda em execução ou paralisada.
+    sem_corte_de_ano = {"obras", "transferegov"}
 
     # CEMPRE antigo termina em 2021. Equipamentos do SUAS têm data de atualização cadastral, e o corte de 2022
     # deixaria a lista dos vizinhos pela metade.
@@ -606,8 +619,10 @@ class Regiao:
         fonte, periodo = self.origem(escopo)
         itens = []
         for chave, d in fonte.limpar(periodo, bruto):
+            if not d.get("data"):
+                raise ValueError(f"Registro regional sem data em {escopo}: {chave}")
             ano = int(d["data"][:4])
-            if ano < 2022:
+            if ano < 2022 and escopo.split("-", 2)[1] not in self.sem_corte_de_ano:
                 continue
             if d.get("valor") is not None:
                 # Valor em reais de um vizinho não pode entrar nas somas de /api/registros e /api/resumo.
@@ -625,5 +640,5 @@ FONTES = {f.id: f for f in (
     Servidores(), CamaraServidores(), CamaraProposicoes(), PrefeituraConcursos(),
     Sinisa(), SinisaAgua(), SinisaResiduos(), SinisaDrenagem(),
     DiarioOficial(), LicitacoesMunicipais(), LegislacaoMunicipal(), DiarioOficialItai(), LicitacoesItai(),
-    EmendasFederais(), TCEIegm(), MDSProtecaoSocial(), Regiao(),
+    EmendasFederais(), TCEIegm(), MDSProtecaoSocial(), TCEObras(), Transferegov(), TSEEleicoes(), Regiao(),
 )}

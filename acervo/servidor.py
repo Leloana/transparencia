@@ -10,6 +10,7 @@ import io
 import json
 import re
 import urllib.parse
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import banco
@@ -39,6 +40,17 @@ GUIA = [
     ("/atualizacoes", "/api/execucoes", "Atualizações", "O que cada coleta trouxe, mudou ou removeu, com a cadeia de hashes."),
     ("/sobre", "/api", "Sobre e API", "Como o acervo funciona, fontes, privacidade e exemplos da API."),
 ]
+# Imagens servidas pelo próprio site. Origem e licença de cada uma em IMAGENS (mostradas em /sobre).
+PASTA_ESTATICA = Path(__file__).resolve().parent / "estatico"
+ESTATICOS = {"favicon.ico": "image/x-icon", "icone.png": "image/png", "bandeira.png": "image/png",
+             "vista.jpg": "image/jpeg"}
+IMAGENS = [
+    ("Bandeira de Taquarituba", "domínio público, arquivo do Wikimedia Commons",
+     "https://commons.wikimedia.org/wiki/File:BandeiraTaquarituba.jpg"),
+    ("Vista de Taquarituba a partir do lado oeste, 2007", "foto de José Reynaldo da Fonseca, licença CC BY 2.5, "
+     "recortada e reduzida", "https://commons.wikimedia.org/wiki/File:Taquarituba_vista_do_oeste.jpg"),
+]
+
 POR_PAGINA = 50
 LIMITE_MAX = 500
 
@@ -50,6 +62,10 @@ def filtros_registros(p):
     w, a = [FILTRO_REGIAO], list(VIZINHOS)
     if p.get("fonte"):
         w.append("r.fonte = ?"); a.append(p["fonte"])
+    else:
+        # Sem coleção escolhida, a busca é só de Taquarituba. As cidades vizinhas servem para comparação
+        # e continuam acessíveis pedindo a coleção pelo nome (fonte=regiao, por exemplo).
+        w.append("r.fonte NOT IN (" + ",".join("?" for _ in so_comparacao()) + ")"); a.extend(so_comparacao())
     rem = p.get("removidos", "0")
     if rem in ("0", "1"):
         w.append("r.removido = ?"); a.append(int(rem))
@@ -199,9 +215,25 @@ def qs(p, **muda):
 CSS = """
 *{box-sizing:border-box}
 body{margin:0;background:#fff;color:#111;font:18px/1.6 Georgia,"Times New Roman",serif}
-main,header,footer{max-width:980px;margin:0 auto;padding:0 20px}
+main,header,footer{max-width:1360px;margin:0 auto;padding:0 28px}
+main>p,main>h1,main>ul,main>ol:not(.lista),main>details>p{max-width:82ch}
+.par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr));gap:0 44px;align-items:start}
+.par>*{min-width:0}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:0 36px}
+@media(min-width:1100px){
+.colunas{columns:2;column-gap:52px}
+.colunas section{break-inside:avoid}
+.colunas section:first-child h3,.colunas>h2:first-child,.colunas section:nth-child(2)>h2{margin-top:8px}
+.colunas section:empty{display:none}
+.colunas h2{break-after:avoid}
+.colunas p,.colunas>div,.colunas ul,.colunas details{break-inside:avoid}
+}
 header{padding-top:28px;border-bottom:1px solid #ccc;padding-bottom:12px}
 header a.marca{color:#111;text-decoration:none;font-size:1.35em;font-weight:bold}
+header a.marca img{vertical-align:-5px;margin-right:12px;border:1px solid #ccc}
+figure.vista{margin:20px 0 8px}
+figure.vista img{display:block;width:100%;height:auto;max-height:340px;object-fit:cover}
+figure.vista figcaption{color:#444;font-size:.75em;font-family:Arial,Helvetica,sans-serif;margin-top:4px}
 nav{margin-top:6px;font-family:Arial,Helvetica,sans-serif;font-size:.85em}
 nav a{margin-right:18px;display:inline-block;padding:2px 0}
 nav a[aria-current]{color:#111;font-weight:bold;text-decoration:none;border-bottom:2px solid #111}
@@ -254,9 +286,9 @@ ol.lista .valor{float:none;display:block}
 
 # Coleções da página inicial agrupadas por assunto. Fonte nova sem grupo cai em "Outras".
 GRUPOS = [
-    ("orcamento", "Orçamento e contas", ["tce_despesas", "tce_receitas", "tesouro_dca", "tesouro_fiscal", "cgu_emendas", "tce_iegm"]),
-    ("compras", "Compras e contratos", ["pncp_licitacoes", "pncp_contratos", "pncp_atas", "pncp_aditivos", "pncp_itens", "prefeitura_licitacoes"]),
-    ("atos", "Atos oficiais e Câmara", ["prefeitura_diario", "prefeitura_legislacao", "camara_proposicoes"]),
+    ("orcamento", "Orçamento e contas", ["tce_despesas", "tce_receitas", "tesouro_dca", "tesouro_fiscal", "cgu_emendas", "transferegov", "tce_iegm"]),
+    ("compras", "Compras e contratos", ["pncp_licitacoes", "pncp_contratos", "pncp_atas", "pncp_aditivos", "pncp_itens", "prefeitura_licitacoes", "tce_obras"]),
+    ("atos", "Atos oficiais e Câmara", ["prefeitura_diario", "prefeitura_legislacao", "camara_proposicoes", "tse_eleicoes"]),
     ("pessoal", "Pessoal", ["prefeitura_cargos", "camara_cargos", "prefeitura_concursos"]),
     ("saude", "Saúde e proteção social", ["sus_atendimentos", "sus_cnes", "mds_protecao"]),
     ("educacao", "Educação", ["inep_escola", "fnde_pnae", "fnde_pnate"]),
@@ -264,6 +296,11 @@ GRUPOS = [
     ("cidade", "População e economia", ["ibge_cidade", "ibge_demografia", "ibge_economia", "ibge_ipca"]),
     ("vizinhos", "Cidades vizinhas", ["regiao", "itai_diario", "itai_licitacoes"]),
 ]
+
+def so_comparacao():
+    """Coleções de outras cidades: ficam fora da busca geral e das listas sem coleção escolhida."""
+    return next(ids for chave, _, ids in GRUPOS if chave == "vizinhos")
+
 
 MENU = [("/", "Início")] + [(u, nome) for u, _, nome, _ in GUIA]
 
@@ -284,10 +321,12 @@ def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
 <meta name="description" content="{esc(DESCRICAO)}">
 <link rel="alternate" type="application/json" href="/api" title="Índice da API JSON">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Guia para agentes de IA">
-<link rel="sitemap" type="application/xml" href="/sitemap.xml">{cabeca}
+<link rel="sitemap" type="application/xml" href="/sitemap.xml">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" href="/estatico/icone.png">
+<link rel="apple-touch-icon" href="/estatico/icone.png">{cabeca}
 <style>{CSS}{graficos.CSS}</style></head><body>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
-<header><a class="marca" href="/">{esc(TITULO)}</a>
+<header><a class="marca" href="/"><img src="/estatico/bandeira.png" alt="Bandeira de Taquarituba" width="43" height="30">{esc(TITULO)}</a>
 <nav aria-label="Seções">{menu}</nav></header>
 <main id="conteudo">{migalhas}{corpo}</main>
 <footer>Dados públicos copiados automaticamente das fontes oficiais e limpos por script, sem edição manual.
@@ -301,7 +340,7 @@ Sempre confira na origem antes de citar. Cada atualização fica registrada em
 def form_filtros(p, fonte=None):
     sel = '<select name="fonte"><option value="">todas as fontes</option>' + "".join(
         f'<option value="{f.id}"{" selected" if p.get("fonte") == f.id else ""}>{esc(f.nome)}</option>'
-        for f in FONTES.values()) + "</select>" if not fonte else f'<input type="hidden" name="fonte" value="{esc(fonte)}">'
+        for f in FONTES.values() if f.id not in so_comparacao()) + "</select>" if not fonte else f'<input type="hidden" name="fonte" value="{esc(fonte)}">'
     ordem = "".join(f'<option value="{k}"{" selected" if p.get("ordem", "-data") == k else ""}>{n}</option>'
                     for k, n in (("-data", "mais recentes"), ("data", "mais antigos"),
                                  ("-valor", "maior valor"), ("valor", "menor valor"),
@@ -420,6 +459,9 @@ def html_servicos(d):
                 partes.append(f'<td>{v if v is not None and v != "" else "—"}</td>')
             partes.append("</tr>")
         partes.append("</tbody></table></div>")
+        if aberto:
+            aberto.pop()
+            partes.append("</div>")
 
     def secao(id_, titulo, i):
         partes.append(f'<h2 id="{id_}">{titulo}</h2><p class="sub">{esc(d["metodo"][i])}</p>')
@@ -429,7 +471,11 @@ def html_servicos(d):
     anos_g = [r["ano"] for r in cres]
 
     def grafico(valores, legenda, **kw):
-        partes.append(graficos.colunas(anos_g, [("Valor", valores)], legenda=legenda, tabela=False, **kw))
+        # Abre o par gráfico + tabela. A tabela que vem logo depois fecha o par.
+        partes.append('<div class="par">' + graficos.colunas(anos_g, [("Valor", valores)], legenda=legenda, tabela=False, **kw))
+        aberto.append(True)
+
+    aberto = []
 
     secao("ensino", "Quanto foi pago em educação infantil por matrícula?", 1)
     grafico([r["infantil_por_matricula"] for r in cres], "Pago em educação infantil por matrícula de creche e pré. Ano sem coluna é ano sem dado", dinheiro=True)
@@ -585,8 +631,9 @@ def html_temas(d):
                           'A comparação com o ano anterior não desconta a inflação.</p>')
         else:
             partes.append('<p>Sem população do mesmo ano para calcular médias.</p>')
+        partes.append('<div class="colunas"><section>')
         for k, g in d["grupos"].items():
-            partes.append(f'<h2>{esc(g["titulo"])}</h2>')
+            partes.append(f'</section><section><h2>{esc(g["titulo"])}</h2>')
             if g["valor"] is None:
                 partes.append("<p>Sem pagamento identificado nessa função na declaração. "
                               "Pode haver serviços prestados por outras entidades.</p>")
@@ -625,7 +672,7 @@ def html_temas(d):
                     item = contas.get(chave)
                     valor = referencia(item, reais(item["medida"])) if item else "sem registro"
                     partes.append(f"<p>{nome} · {valor}</p>")
-        partes.append("<h2>Conferência com os pagamentos do TCE</h2>")
+        partes.append("</section><section><h2>Conferência com os pagamentos do TCE</h2>")
         dif = d["diferenca_pago_dca_menos_tce"]
         texto = ("Faltam meses comparáveis para conferir o ano." if dif is None else
                  "Os totais anuais coincidem." if dif == 0 else
@@ -633,7 +680,7 @@ def html_temas(d):
         partes.append(f'<p>{texto} <a href="/painel?ano={ano}">Consultar meses</a></p>')
         auto = d.get("autonomia_e_investimentos")
         if auto and (auto.get("tributos_proprios") is not None or auto.get("investimentos") is not None):
-            partes.append("<h2>Autonomia fiscal, investimentos e terceiro setor</h2><ul>")
+            partes.append("</section><section><h2>Autonomia fiscal, investimentos e terceiro setor</h2><ul>")
             if auto.get("tributos_proprios") is not None:
                 partes.append(f'<li>Tributos próprios (IPTU, ISS, ITBI, taxas) · <b>{reais(auto["tributos_proprios"])}</b>'
                               + (f' ({auto["tributos_pct_corrente"]:.2f}% da receita corrente)'.replace(".", ",") if auto.get("tributos_pct_corrente") is not None else "") + '</li>')
@@ -649,6 +696,7 @@ def html_temas(d):
             if auto.get("operacoes_credito"):
                 partes.append(f'<li>Operações de crédito (empréstimos) · <b>{reais(auto["operacoes_credito"])}</b></li>')
             partes.append("</ul>")
+        partes.append("</section></div>")
         if d.get("funcoes_pagas"):
             partes.append("<details><summary>Pagamentos por todas as funções orçamentárias</summary><table><tr><th>Função</th><th class='n'>Pago</th><th class='n'>% do total</th></tr>")
             for fn in d["funcoes_pagas"]:
@@ -709,7 +757,7 @@ def html_painel(d):
     corpo = [f"""<h1>Taquarituba em {ano}</h1>
         <p><a href="/temas">Ver os últimos dados de saúde, educação, saneamento, pessoal e repasses</a></p>
         <details open><summary>Escolher ano</summary>{links}</details>
-        <h2>Quem mora aqui e quanto a cidade produz</h2>"""]
+        <div class="colunas"><h2>Quem mora aqui e quanto a cidade produz</h2>"""]
     for chave, nome in (("censo", "Habitantes no Censo"), ("estimativa", "Habitantes estimados"),
                         ("pib", "PIB anual")):
         item = d["ibge"].get(chave)
@@ -742,11 +790,12 @@ def html_painel(d):
     g = graficos.colunas([r["ano"] for r in sa],
                          [("Receita", [r["receita"] for r in sa]), ("Pago", [r["pago"] for r in sa])],
                          dinheiro=True, legenda="Receita e pagamentos por ano, em reais de cada ano")
+    graf_anual = ""
     if g:
         fora = d.get("serie_anual_anos_incompletos") or {}
         nota = ("Só entram anos com os 12 meses nas duas séries. Valores sem correção pela inflação."
                 + (" Ficaram fora: " + ", ".join(f"{a} ({n} meses)" for a, n in fora.items()) + "." if fora else ""))
-        corpo.append(f'<h2>Ano a ano</h2>{g}<p class="sub">{esc(nota)}</p>')
+        graf_anual = f'<div>{g}<p class="sub">{esc(nota)}</p></div>'
     rep = d["repasses_correntes"]
     if rep:
         corpo.append(f'<h2>Quanto veio da União em repasses correntes?</h2>'
@@ -772,13 +821,16 @@ def html_painel(d):
             variacao = f" ({pct:+.2f}%)".replace(".", ",") if pct is not None else ""
             corpo.append(f'<div>{nome} · de {reais(par["anterior"])} para '
                          f'<b>{reais(par["atual"])}{variacao}</b></div>')
+    corpo.append("</div>")
     if any(m["receita"] is not None or m["pago"] is not None for m in d["meses"]):
-        corpo.append("<h2>Mês a mês</h2>" + graficos.colunas(
+        corpo.append('<h2>Mês a mês e ano a ano</h2><div class="par"><div>' + graficos.colunas(
             [m["mes"][5:] for m in d["meses"]],
             [("Receita", [m["receita"] for m in d["meses"]]), ("Pago", [m["pago"] for m in d["meses"]])],
             dinheiro=True, legenda=f"Receita e pagamentos por mês de {ano}", tabela=False))
         corpo.append("""<p class="sub">Mês sem coluna é mês sem dado válido, não zero.
-            Clique nos valores para conferir os registros. Meses com lacunas ficam fora dos totais.</p>""")
+            Clique nos valores abaixo para conferir os registros. Meses com lacunas ficam fora dos totais.</p></div>"""
+                     + graf_anual + '</div><div class="grade">')
+        graf_anual = ""
         for m in d["meses"]:
             mes = m["mes"]
             corpo.append(f'<div style="padding:10px 0;border-top:1px solid #ddd"><b>{mes[5:]}/{ano}</b>')
@@ -792,6 +844,9 @@ def html_painel(d):
                 url = f"/busca?escopo={mes}&amp;fonte={filtro}"
                 corpo.append(f'<div>{nome} · <a href="{url}">{reais(v)}</a></div>')
             corpo.append("</div>")
+        corpo.append("</div>")
+    if graf_anual:
+        corpo.append("<h2>Ano a ano</h2>" + graf_anual)
     if t:
         corpo.append("<h2>Quem fez os pagamentos nos meses comparáveis?</h2>")
         for orgao, valor in t["pago_por_orgao"].items():
@@ -810,6 +865,10 @@ def html_inicio(con, p, base=""):
     grupos = [g for g in grupos if g[2]]
     guia = "".join(f"<tr><td><a href='{u}'>{esc(nome)}</a></td><td>{esc(desc)}</td></tr>" for u, _, nome, desc in GUIA)
     corpo = ["<h1>Acervo de dados públicos de Taquarituba/SP</h1>",
+             '<figure class="vista"><img src="/estatico/vista.jpg" width="1600" height="414" '
+             'alt="Vista de Taquarituba: lago com pista de caminhada, árvores e a cidade ao fundo">'
+             f'<figcaption>{esc(IMAGENS[1][0])}. Foto de José Reynaldo da Fonseca, '
+             f'<a href="{IMAGENS[1][2]}">Wikimedia Commons</a>, CC BY 2.5.</figcaption></figure>',
              "<p>Orçamento, compras, pessoal, saúde, educação e saneamento do município, copiados automaticamente "
              "dos portais oficiais, organizados e guardados com o histórico de cada mudança. "
              "Os registros são os das fontes, com o link de origem em cada item. Os painéis somam e dividem esses "
@@ -823,8 +882,9 @@ def html_inicio(con, p, base=""):
              f"<h2 id='colecoes'>Coleções</h2><p>Os dados brutos, uma coleção por fonte oficial. "
              f"{len(com_dados)} de {len(fontes)} já têm dados.</p>",
              "<p class='indice'>" + " ".join(f"<a href='#{a}'>{esc(nome)} ({len(fs)})</a>" for a, nome, fs in grupos) + "</p>"]
+    corpo.append("<div class='colunas'>")
     for a, nome, fs in grupos:
-        corpo.append(f"<h3 id='{a}'>{esc(nome)}</h3><ol class='lista'>")
+        corpo.append(f"<section><h3 id='{a}'>{esc(nome)}</h3><ol class='lista'>")
         for f in fs:
             per = f"de {data_br(f['data_mais_antiga'])} a {data_br(f['data_mais_recente'])}" if f["data_mais_antiga"] else ""
             if not f["itens"]:
@@ -836,7 +896,8 @@ def html_inicio(con, p, base=""):
                 f"<div class='linha1'>{esc(f['publicador'])}{' · ' + per if per else ''}</div>"
                 f"<a href='/fonte/{f['id']}'>{esc(f['nome'])}</a><div class='meta'>{esc(f['descricao'])} "
                 f"Última coleta: {data_br(f['ultima_coleta']) or 'nunca'}.</div></li>")
-        corpo.append("</ol>")
+        corpo.append("</ol></section>")
+    corpo.append("</div>")
     ult = con.execute("SELECT * FROM execucoes ORDER BY id DESC LIMIT 5").fetchall()
     if ult:
         corpo.append("<h2>Últimas atualizações</h2>" + tabela_execucoes(ult) + "<p><a href='/atualizacoes'>ver todas</a></p>")
@@ -940,12 +1001,16 @@ def html_fonte(con, fid, p):
                                  legenda="Soma dos valores por ano. O ano corrente ainda está incompleto")
     return pagina(f.nome, f"<h1>{esc(f.nome)}</h1>{aviso_saude(con, fid)}<p class='sub'>{esc(f.publicador)} · atualização na origem: "
                           f"{esc(f.periodicidade)}</p><p>{esc(f.descricao)}</p>"
-                  + graf + form_filtros(p, fid) + lista_html(con, p, fid),
+                  + f'<div class="par">{graf}</div>' + form_filtros(p, fid) + lista_html(con, p, fid),
                   trilha=[("/", "Início"), ("/#colecoes", "Coleções")])
 
 
 def html_busca(con, p):
-    return pagina("Buscar", "<h1>Buscar no acervo</h1>" + form_filtros(p) + lista_html(con, p))
+    if p.get("fonte") in so_comparacao():
+        p = {k: v for k, v in p.items() if k != "fonte"}
+    return pagina("Buscar", "<h1>Buscar no acervo</h1>"
+                  '<p class="sub">A busca traz só registros de Taquarituba. As cidades vizinhas entram apenas em '
+                  '<a href="/regiao">Comparar cidades</a>.</p>' + form_filtros(p) + lista_html(con, p))
 
 
 def html_registro(con, rid):
@@ -1059,7 +1124,7 @@ def html_compras(d):
     if d["serie"]:
         cres = sorted(d["serie"], key=lambda r: r["ano"])
         partes.append('<h2>Resumo por ano (PNCP e portal municipal)</h2>')
-        partes.append(graficos.colunas(
+        partes.append('<div class="par">' + graficos.colunas(
             [r["ano"] for r in cres],
             [("Licitações no PNCP", [r["licitacoes"] for r in cres]),
              ("Licitações no portal da Prefeitura", [r["licitacoes_portal"] for r in cres])],
@@ -1070,7 +1135,7 @@ def html_compras(d):
             [("Homologado em licitações", [r["valor_homologado"] for r in com_pncp]),
              ("Contratado", [r["valor_contratado"] for r in com_pncp])],
             dinheiro=True, legenda="Valores no PNCP por ano. O PNCP só cobre o município a partir da adesão, "
-                                   "então anos antigos baixos não indicam menos compras", tabela=False))
+                                   "então anos antigos baixos não indicam menos compras", tabela=False) + "</div>")
         partes.append('<div style="overflow:auto"><table>'
                       '<thead><tr><th>Ano</th><th class="n">Licitações</th><th class="n">Homologado</th>'
                       '<th class="n">Contratos</th><th class="n">Contratado</th><th class="n">Atas</th>'
@@ -1152,13 +1217,14 @@ continua aqui, e a mudança entra no <a href="/atualizacoes">registro de atualiz
 baixada e limpa, conferir os cálculos dos painéis e ver no <a href="{REPO}/blob/main/TODO.md">checklist de dados</a>
 o que ainda falta. Só usa a biblioteca padrão do Python 3.</p>
 <h2>Fontes</h2><ul>{"".join(f"<li><b>{esc(f.nome)}</b>: {esc(f.publicador)}. {esc(f.descricao)}</li>" for f in FONTES.values())}</ul>
+<h2>Imagens</h2><ul>{"".join(f'<li><a href="{u}">{esc(n)}</a>: {esc(c)}.</li>' for n, c, u in IMAGENS)}</ul>
 <h2>Privacidade</h2><p>Pessoas físicas aparecem só com o código do TCE ou com o CPF mascarado (***.123.456-**), como no
 Portal da Transparência federal.</p>
 <h2>API para programas e agentes de IA</h2>
 <p>Tudo é JSON, sem chave de acesso, só leitura. Endereço base: <code>{esc(base)}</code>.
 Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, desde, ate</code> (AAAA-MM-DD),
 <code>valor_min, valor_max, escopo, removidos</code> (0 padrão, 1 ou todos), <code>ordem</code> (data, -data, valor, -valor, alterado),
-<code>limite</code> (até {LIMITE_MAX}), <code>pagina</code>, <code>formato=csv</code>.</p><ol class="lista">{lis}</ol>
+<code>limite</code> (até {LIMITE_MAX}), <code>pagina</code>, <code>formato=csv</code>. Sem <code>fonte</code>, a lista traz só Taquarituba. As coleções das cidades vizinhas só vêm quando pedidas pelo nome.</p><ol class="lista">{lis}</ol>
 <h2>Como conferir a auditoria</h2>
 <p>Cada versão de um item é guardada pelo SHA-256 do seu JSON canônico (chaves ordenadas, UTF-8, sem espaços).
 Cada coleta tem um selo SHA-256 que cobre seus números, a lista de eventos, os hashes dos arquivos brutos e o selo da
@@ -1195,7 +1261,7 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 ## Endpoints
 - GET /api : índice da API e parâmetros
 - GET /api/fontes : coleções, total de itens, período coberto e data da última coleta
-- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv
+- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
 - GET /api/registros/{{id}} : item completo e histórico de versões
 - GET /api/regiao?ano=2025 : Taquarituba, Itaí, Fartura e Taguaí. Compare apenas valores disponíveis no mesmo ano e meses_sus_referencia. A fonte regiao contém somente municípios vizinhos. Para dados locais, filtre a fonte municipal desejada.
 - GET /api/compras?ano=2025 : cruzamento PNCP (licitações, contratos, atas, aditivos) x TCE-SP (Valor Pago por CNPJ) x portal municipal, com alertas objetivos de conferência (Lei 14.133/2021).
@@ -1261,7 +1327,8 @@ class Manipulador(BaseHTTPRequestHandler):
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(dados)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-cache")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-cache")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -1333,6 +1400,12 @@ class Manipulador(BaseHTTPRequestHandler):
             return self.enviar(200, html_atualizacoes(con, p))
         if c == "/llms.txt":
             return self.enviar(200, llms_txt(self.base()), "text/plain; charset=utf-8")
+        if c == "/favicon.ico" or c.startswith("/estatico/"):
+            nome = "favicon.ico" if c == "/favicon.ico" else c[len("/estatico/"):]
+            if nome not in ESTATICOS:        # só os arquivos da lista: nada de caminho vindo do pedido
+                return self.enviar(404, pagina("Não encontrado", "<h1>Página não encontrada</h1>"))
+            return self.enviar(200, (PASTA_ESTATICA / nome).read_bytes(), ESTATICOS[nome],
+                               {"Cache-Control": "public, max-age=86400"})
         if c == "/robots.txt":
             return self.enviar(200, robots_txt(self.base()), "text/plain; charset=utf-8")
         if c == "/sitemap.xml":

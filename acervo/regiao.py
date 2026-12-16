@@ -10,7 +10,8 @@ CIDADES = {"3553807": "Taquarituba", **VIZINHOS}
 # As chaves regionais começam pelo código IBGE de sete dígitos.
 FILTRO_REGIAO = "(r.fonte != 'regiao' OR substr(r.chave,1,7) IN (" + ",".join("?" for _ in VIZINHOS) + "))"
 # Origens regionais guardadas para consulta em /api/registros, fora dos cálculos desta comparação.
-FORA_DA_COMPARACAO = {"tce_iegm", "sinisa_drenagem", "fnde_pnate", "mds_protecao", "ibge_demografia", "ibge_economia"}
+FORA_DA_COMPARACAO = {"tce_iegm", "sinisa_drenagem", "fnde_pnate", "mds_protecao", "ibge_demografia", "ibge_economia",
+                      "tce_obras", "transferegov", "tse_eleicoes", "pncp_contratos", "pncp_licitacoes"}
 METRICAS = {
     "habitantes": ("População", "pessoas"),
     "pib_hab": ("PIB por habitante", "R$"),
