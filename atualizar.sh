@@ -18,7 +18,11 @@ main() {
   [ -f "$LOG" ] && [ "$(stat -c %s "$LOG")" -gt 5242880 ] && mv -f "$LOG" "$LOG.1"
 
   exec 9>dados/deploy.lock
-  flock -n 9 || exit 0                       # já tem um deploy rodando
+  # instalar.sh é chamado com 9>&- para o site iniciado por ele não herdar esta trava.
+  if ! flock -n 9; then
+    log "ocupado: a trava dados/deploy.lock está presa (deploy em andamento ou processo travado: veja 'fuser -v dados/deploy.lock')."
+    exit 0
+  fi
 
   export GIT_TERMINAL_PROMPT=0
   local RAMO; RAMO="$(git rev-parse --abbrev-ref HEAD)"
@@ -53,7 +57,7 @@ main() {
     log "ERRO: git merge falhou."; echo "$REMOTO" > dados/.deploy_falhou; exit 1
   fi
 
-  if bash instalar.sh >> "$LOG" 2>&1; then
+  if bash instalar.sh 9>&- >> "$LOG" 2>&1; then
     git rev-parse HEAD > dados/.deploy_ok
     rm -f dados/.deploy_falhou
     log "ok: no ar ${REMOTO:0:7}"
@@ -63,7 +67,7 @@ main() {
   log "ERRO: instalar.sh falhou com ${REMOTO:0:7}. Voltando para ${ATUAL:0:7}."
   echo "$REMOTO" > dados/.deploy_falhou
   git reset -q --hard "$ATUAL" >> "$LOG" 2>&1
-  if bash instalar.sh >> "$LOG" 2>&1; then
+  if bash instalar.sh 9>&- >> "$LOG" 2>&1; then
     log "voltou para ${ATUAL:0:7}. Corrija e envie um commit novo."
   else
     log "ERRO GRAVE: nem a versão anterior subiu. Veja dados/logs/servidor.log."
