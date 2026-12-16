@@ -89,6 +89,44 @@ def escopos_pendentes(con, fonte_id):
     return [e for e, n in falhas.items() if n < MAX_REPETICOES]
 
 
+VAZIOS = (None, "", [], {})
+
+
+def conferir(con, fonte_id, escopo, itens):
+    """Motivo para não gravar a coleta deste período, ou None se ela parece sã.
+
+    Pega o caso em que a origem mudou de formato (site redesenhado, coluna renomeada) e o script
+    continua "funcionando" mas lê lixo. Compara com o que o acervo já tem do mesmo período:
+    - a maioria dos itens conhecidos voltou sem um campo que antes vinha preenchido;
+    - a maioria dos itens conhecidos sumiu e apareceram outros no lugar (a chave mudou de forma).
+    Nos dois casos nada é gravado e a última coleta boa continua valendo. O arquivo bruto fica
+    guardado para diagnóstico. Depois de conferir à mão, --forcar grava assim mesmo."""
+    if not itens:
+        return None      # período vazio já é tratado em aplicar(): nada é removido
+    antigos = {r[0]: json.loads(r[1]) for r in con.execute(
+        "SELECT r.chave, v.dados FROM registros r JOIN versoes v ON v.hash = r.hash "
+        "WHERE r.fonte = ? AND r.escopo = ? AND r.removido = 0", (fonte_id, escopo))}
+    if len(antigos) < MIN_PARA_LIMITE:
+        return None
+    novos = dict(itens)
+    comuns = [c for c in novos if c in antigos]
+    campos, com_perda = {}, 0
+    for c in comuns:
+        perdidos = [k for k, v in antigos[c].items() if v not in VAZIOS and novos[c].get(k) in VAZIOS]
+        com_perda += bool(perdidos)
+        for k in perdidos:
+            campos[k] = campos.get(k, 0) + 1
+    if com_perda >= MIN_PARA_LIMITE and com_perda > LIMITE_REMOCAO * len(comuns):
+        quais = ", ".join(sorted(campos, key=campos.get, reverse=True)[:4])
+        return (f"{com_perda} de {len(comuns)} itens conhecidos voltaram sem campos que tinham antes ({quais}); "
+                f"a origem pode ter mudado de formato")
+    sumiram, entraram = len(antigos) - len(comuns), len(novos) - len(comuns)
+    if sumiram >= MIN_PARA_LIMITE and sumiram > LIMITE_REMOCAO * len(antigos) and entraram >= MIN_PARA_LIMITE:
+        return (f"{sumiram} de {len(antigos)} itens conhecidos sumiram e {entraram} outros apareceram no lugar; "
+                f"a identificação dos itens na origem pode ter mudado")
+    return None
+
+
 def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
     existentes = {r["chave"]: r for r in con.execute(
         "SELECT id, chave, escopo, hash, removido FROM registros WHERE fonte = ?", (fonte_id,))}
@@ -138,7 +176,7 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
         cont["removidos"] += 1
 
 
-def executar_fonte(con, fonte, escopos):
+def executar_fonte(con, fonte, escopos, forcar=False):
     inicio = agora()
     liberar_hosts()
     baixados, avisos, erros = [], [], []
@@ -164,6 +202,12 @@ def executar_fonte(con, fonte, escopos):
         brutos = []
         for escopo, bruto, itens in baixados:
             brutos.append(guardar_bruto(inicio, fonte.id, escopo, bruto))
+            motivo = None if forcar else conferir(con, fonte.id, escopo, itens)
+            if motivo:
+                avisos.append(f"{escopo}: coleta não gravada por segurança: {motivo}. "
+                              f"Mantida a última coleta boa (para gravar assim mesmo: --forcar)")
+                print(f"  {fonte.id} {escopo}: RECUSADA {motivo}", file=sys.stderr)
+                continue
             aplicar(con, eid, fonte.id, escopo, itens, inicio, cont, avisos)
         status = "erro" if erros and not baixados else ("parcial" if erros else ("alerta" if avisos else "ok"))
         mensagem = "\n".join(erros + avisos) or None
@@ -189,6 +233,8 @@ def main():
     ap.add_argument("--pendentes", action="store_true",
                     help="repete os períodos que falharam ao baixar e não foram recuperados depois; "
                          "espera a coleta em andamento terminar")
+    ap.add_argument("--forcar", action="store_true",
+                    help="grava mesmo quando a conferência de formato recusaria (use depois de conferir a origem à mão)")
     ap.add_argument("--verificar", action="store_true", help="só confere a cadeia de auditoria")
     a = ap.parse_args()
 
@@ -226,7 +272,7 @@ def main():
     for fid, escopos in plano:
         fonte = FONTES[fid]
         # Os períodos padrão são calculados na vez de cada fonte (algumas consultam a origem para isso).
-        if executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde)) == "erro":
+        if executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde), a.forcar) == "erro":
             falhas += 1
     print(f"[{agora()}] coleta terminada")
     sys.exit(1 if falhas == len(ids) else 0)

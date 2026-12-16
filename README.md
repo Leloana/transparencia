@@ -173,15 +173,37 @@ Cuidados que valem para todas as fontes:
 - Conferir: `python3 -m acervo.coletar --verificar` ou abrir `/api/auditoria/verificar`. O cron confere todo domingo.
 - Proteção contra falha da origem: se mais da metade de um mês/ano some de uma vez, a remoção não é aplicada e a coleta fica como `alerta`.
 
+## Quando uma origem muda ou quebra
+
+A regra é uma só: coleta ruim não substitui coleta boa. O site segue mostrando a última coleta boa e avisa.
+
+- Origem fora do ar ou erro ao ler: a coleta fica como `erro` ou `parcial`, nada é alterado, e `--pendentes` repete o período no próximo deploy.
+- Origem que mudou de formato (site redesenhado, coluna renomeada) e o script passa a ler lixo sem dar erro:
+  `conferir()` em `acervo/coletar.py` compara o que veio com o que o acervo já tem do mesmo período. Se mais da metade
+  dos itens conhecidos voltou sem um campo que antes vinha preenchido, ou se mais da metade sumiu e outros apareceram
+  no lugar (a chave mudou), o período inteiro não é gravado e a coleta fica como `alerta`. Vale para as 37 fontes.
+- O arquivo bruto da coleta recusada fica em `dados/brutos/` para ver o que a origem mandou.
+- Depois de consertar o script, o deploy repete o período sozinho (`--pendentes`). Se a mudança na origem for legítima
+  (ela deixou mesmo de publicar o campo), ou se o próprio script passou a gravar o item de outro jeito, grave à mão:
+  `./coletar.sh --fontes <id> --escopos <período> --forcar`.
+- Onde ver: o topo de `/atualizacoes` lista as fontes com falha, recusa ou atraso; a página de cada coleção avisa quando
+  os dados são de uma coleta anterior; `/api/saude` traz o mesmo em JSON para monitorar. O prazo de atraso de cada
+  fonte sai das linhas de agendamento do `instalar.sh` (3 dias para agenda diária, 10 para semanal, 40 para mensal).
+- Limite conhecido: período novo, sem nada no acervo para comparar, não tem como ser conferido.
+
 ## Site e API
 
 Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
 
 - Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
-- API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/auditoria/verificar`
+- API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/saude`, `/api/auditoria/verificar`
 - Para agentes: `/llms.txt` explica tudo em texto curto (fontes, endpoints, par página/API e link deste repositório).
   A página inicial tem a seção "Para agentes de IA e programas" e um JSON-LD `DataCatalog` com as coleções que têm dados.
   `/robots.txt` e `/sitemap.xml` apontam os mesmos caminhos.
+- Gráficos: colunas em SVG desenhadas pelo servidor a cada pedido, direto do banco (`acervo/graficos.py`), sem
+  JavaScript nem imagem guardada. A coleta de rotina grava, a próxima visita já vê o gráfico novo. Estão em `/painel`
+  (ano a ano e mês a mês), `/servicos`, `/compras` e em toda `/fonte/<id>` (itens por ano, seguindo os filtros).
+  Lacuna não vira zero: mês ou ano sem dado válido fica sem coluna, e ano incompleto fica fora da série anual.
 - O menu, o guia da página inicial, o `/llms.txt`, o `/api` e o sitemap saem da lista `GUIA` em `acervo/servidor.py`.
   As coleções da página inicial são agrupadas por assunto em `GRUPOS`. Fonte nova sem grupo aparece em "Outras".
 

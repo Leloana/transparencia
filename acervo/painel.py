@@ -37,6 +37,30 @@ def repasses(con, ano):
                       "incluir deduções ou estornos. Apenas meses com registros."}
 
 
+def serie_anual(con):
+    """Receita e pagamentos por ano, só de anos com os 12 meses válidos nas duas séries.
+    Ano incompleto fica fora para não parecer queda. Devolve (anos completos, anos incompletos)."""
+    meses = defaultdict(dict)
+    for mes, fonte, centavos in con.execute("""
+        SELECT escopo, fonte,
+               CASE WHEN count(*)=count(valor) THEN sum(cast(round(valor*100) AS integer)) END
+        FROM registros r JOIN versoes v USING(hash)
+        WHERE removido=0 AND escopo GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+          AND (fonte='tce_receitas' OR
+              (fonte='tce_despesas' AND json_extract(dados,'$.evento')='Valor Pago'))
+        GROUP BY escopo, fonte"""):
+        meses[mes]["receita" if fonte == "tce_receitas" else "pago"] = centavos
+    anos = defaultdict(list)
+    for mes, v in meses.items():
+        if v.get("receita") is not None and v.get("pago") is not None:
+            anos[mes[:4]].append(v)
+    completos = [{"ano": a, "receita": sum(v["receita"] for v in vs) / 100,
+                  "pago": sum(v["pago"] for v in vs) / 100}
+                 for a, vs in sorted(anos.items()) if len(vs) == 12]
+    incompletos = {a: len(vs) for a, vs in sorted(anos.items()) if len(vs) != 12}
+    return completos, incompletos
+
+
 def painel(con, ano=None):
     if ano is not None and not re.fullmatch(r"[1-9][0-9]{3}", ano):
         raise ValueError("Informe o ano com quatro algarismos")
@@ -115,7 +139,9 @@ def painel(con, ano=None):
             atual = sum(valores[m][k] for m in pares)
             comparacao[k] = {"anterior": antes / 100, "atual": atual / 100,
                              "variacao_pct": round(100 * (atual - antes) / antes, 2) if antes > 0 else None}
-    return {"repasses_correntes": repasses(con, ano), "comparacao_nominal": comparacao, "ano": ano, "anos": anos, "municipio_ibge": "3553807", "moeda": "BRL",
+    completos, incompletos = serie_anual(con)
+    return {"serie_anual": completos, "serie_anual_anos_incompletos": incompletos,
+            "repasses_correntes": repasses(con, ano), "comparacao_nominal": comparacao, "ano": ano, "anos": anos, "municipio_ibge": "3553807", "moeda": "BRL",
             "ibge": cidade, "populacao": populacao, "ipca": ipca_row[0] if ipca_row else None, "pib_real": pib_real,
             "meses": meses,
             "meses_comuns": comuns, "totais": totais,

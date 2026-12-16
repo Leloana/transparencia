@@ -17,6 +17,8 @@ from .painel import painel
 from .temas import temas
 from .indicadores import indicadores
 from .regiao import comparacao, FILTRO_REGIAO
+from . import graficos
+from .saude import saude, RUINS
 from .compras import compras
 from .fontes import FONTES, VIZINHOS, sem_acento
 
@@ -283,7 +285,7 @@ def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
 <link rel="alternate" type="application/json" href="/api" title="Índice da API JSON">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Guia para agentes de IA">
 <link rel="sitemap" type="application/xml" href="/sitemap.xml">{cabeca}
-<style>{CSS}</style></head><body>
+<style>{CSS}{graficos.CSS}</style></head><body>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
 <header><a class="marca" href="/">{esc(TITULO)}</a>
 <nav aria-label="Seções">{menu}</nav></header>
@@ -423,7 +425,14 @@ def html_servicos(d):
         partes.append(f'<h2 id="{id_}">{titulo}</h2><p class="sub">{esc(d["metodo"][i])}</p>')
 
     serie = d["serie"]
+    cres = sorted(serie, key=lambda r: r["ano"])
+    anos_g = [r["ano"] for r in cres]
+
+    def grafico(valores, legenda, **kw):
+        partes.append(graficos.colunas(anos_g, [("Valor", valores)], legenda=legenda, tabela=False, **kw))
+
     secao("ensino", "Quanto foi pago em educação infantil por matrícula?", 1)
+    grafico([r["infantil_por_matricula"] for r in cres], "Pago em educação infantil por matrícula de creche e pré. Ano sem coluna é ano sem dado", dinheiro=True)
     tabela(["Ano", "Creche e pré", "Pago em educação infantil", "Por matrícula"],
            ([r["ano"], r["matriculas_infantil"], gasto(r, "educacao_365"),
              reais(r["infantil_por_matricula"])] for r in serie))
@@ -440,6 +449,8 @@ def html_servicos(d):
         partes.append("</details>")
 
     secao("sus", "Consultas médicas em atenção primária", 2)
+    grafico([r["procedimentos"].get("0301010064") if len(r["meses_sus"]) == 12 else None for r in cres],
+            "Consultas registradas por ano. Só anos com os 12 meses; os demais ficam sem coluna", inteiro=True)
     tabela(["Ano", "Meses", "Consultas", "Pago em atenção básica", "Gasto por consulta registrada"],
            ([r["ano"], len(r["meses_sus"]) or None, r["procedimentos"].get("0301010064"),
              gasto(r, "saude_301"), reais(r["atencao_basica_por_consulta_primaria"])] for r in serie))
@@ -452,6 +463,8 @@ def html_servicos(d):
                 for m, mes in d["sus"].items()))
 
     secao("quadro", "Quantas pessoas trabalham na Prefeitura?", 0)
+    grafico([(r["quadro"] or {}).get("servidores") for r in cres],
+            "Servidores na folha de referência de cada ano (a mais recente coletada no ano)", inteiro=True)
     tabela(["Folha", "Servidores", "Vínculos", "Pessoal e encargos no ano"],
            ([r["folha"] or r["ano"], (r["quadro"] or {}).get("servidores"),
              (r["quadro"] or {}).get("vinculos"), gasto(r, "pessoal")] for r in serie))
@@ -725,6 +738,15 @@ def html_painel(d):
         corpo.append("<p>Ainda não há meses com as duas séries para comparar.</p>")
     corpo.append(f'<p class="sub">{esc(d["metodo"])} A diferença entre entradas e pagamentos '
                  'não indica o saldo em caixa.</p>')
+    sa = d.get("serie_anual") or []
+    g = graficos.colunas([r["ano"] for r in sa],
+                         [("Receita", [r["receita"] for r in sa]), ("Pago", [r["pago"] for r in sa])],
+                         dinheiro=True, legenda="Receita e pagamentos por ano, em reais de cada ano")
+    if g:
+        fora = d.get("serie_anual_anos_incompletos") or {}
+        nota = ("Só entram anos com os 12 meses nas duas séries. Valores sem correção pela inflação."
+                + (" Ficaram fora: " + ", ".join(f"{a} ({n} meses)" for a, n in fora.items()) + "." if fora else ""))
+        corpo.append(f'<h2>Ano a ano</h2>{g}<p class="sub">{esc(nota)}</p>')
     rep = d["repasses_correntes"]
     if rep:
         corpo.append(f'<h2>Quanto veio da União em repasses correntes?</h2>'
@@ -751,22 +773,24 @@ def html_painel(d):
             corpo.append(f'<div>{nome} · de {reais(par["anterior"])} para '
                          f'<b>{reais(par["atual"])}{variacao}</b></div>')
     if any(m["receita"] is not None or m["pago"] is not None for m in d["meses"]):
-        corpo.append("""<h2>Mês a mês</h2><p class="sub">As barras usam a mesma escala em reais.
+        corpo.append("<h2>Mês a mês</h2>" + graficos.colunas(
+            [m["mes"][5:] for m in d["meses"]],
+            [("Receita", [m["receita"] for m in d["meses"]]), ("Pago", [m["pago"] for m in d["meses"]])],
+            dinheiro=True, legenda=f"Receita e pagamentos por mês de {ano}", tabela=False))
+        corpo.append("""<p class="sub">Mês sem coluna é mês sem dado válido, não zero.
             Clique nos valores para conferir os registros. Meses com lacunas ficam fora dos totais.</p>""")
-        maior = max(1, *(abs(m[k] or 0) for m in d["meses"] for k in ("receita", "pago")))
         for m in d["meses"]:
             mes = m["mes"]
             corpo.append(f'<div style="padding:10px 0;border-top:1px solid #ddd"><b>{mes[5:]}/{ano}</b>')
-            for k, nome, cor, filtro in (
-                    ("receita", "Receita", "#087665", "tce_receitas"),
-                    ("pago", "Pago", "#305698", "tce_despesas&amp;evento=Valor+Pago")):
+            for k, nome, filtro in (
+                    ("receita", "Receita", "tce_receitas"),
+                    ("pago", "Pago", "tce_despesas&amp;evento=Valor+Pago")):
                 v = m[k]
                 if v is None:
                     corpo.append(f'<div class="sub">{nome} · sem dados válidos</div>')
                     continue
                 url = f"/busca?escopo={mes}&amp;fonte={filtro}"
-                corpo.append(f'<div>{nome} · <a href="{url}">{reais(v)}</a></div>'
-                             f'<div style="height:8px;background:{cor};width:{abs(v)/maior*100:.3f}%"></div>')
+                corpo.append(f'<div>{nome} · <a href="{url}">{reais(v)}</a></div>')
             corpo.append("</div>")
     if t:
         corpo.append("<h2>Quem fez os pagamentos nos meses comparáveis?</h2>")
@@ -861,14 +885,62 @@ def robots_txt(base):
             f"User-agent: *\nAllow: /\nSitemap: {base}/sitemap.xml\n")
 
 
+TEXTO_ESTADO = {
+    "falhou": "A última tentativa de coleta desta fonte falhou",
+    "atenção": "A última coleta desta fonte veio incompleta ou foi recusada pela conferência de formato",
+    "atrasada": "Esta fonte está sem coleta concluída além do prazo esperado",
+    "sem coleta": "Esta fonte ainda não foi coletada",
+}
+
+
+def aviso_saude(con, fid):
+    s = next((x for x in saude(con)["fontes"] if x["id"] == fid), None)
+    if not s or s["estado"] not in RUINS:
+        return ""
+    quando = f' em {data_br(s["ultima_tentativa"])}' if s["ultima_tentativa"] and s["estado"] != "atrasada" else ""
+    boa = (f' Os dados abaixo são os da última coleta boa, de {data_br(s["ultima_coleta_boa"])}.'
+           if s["ultima_coleta_boa"] else "")
+    ver = f' <a href="/atualizacoes/{s["ultima_execucao"]}">Ver o que houve</a>.' if s["ultima_execucao"] else ""
+    return f'<p class="alerta">{TEXTO_ESTADO[s["estado"]]}{quando}.{boa}{ver}</p>'
+
+
+def html_saude(d):
+    ruins = [x for x in d["fontes"] if x["estado"] in RUINS]
+    if not ruins:
+        return (f'<p class="ok">As {len(d["fontes"])} fontes estão com a última coleta concluída e em dia. '
+                '<a href="/api/saude">Situação em JSON</a></p>')
+    t = [f'<h2>Fontes que pedem atenção ({len(ruins)} de {len(d["fontes"])})</h2>'
+         '<p class="sub">Quando a coleta de uma fonte falha ou é recusada, o site continua mostrando a última coleta boa. '
+         '<a href="/api/saude">Situação em JSON</a></p>'
+         "<table><tr><th>fonte</th><th>situação</th><th>última coleta boa</th><th>o que houve</th></tr>"]
+    for x in ruins:
+        msg = (x["mensagem"] or "").split("\n")[0][:220]
+        ver = f'<a href="/atualizacoes/{x["ultima_execucao"]}">#{x["ultima_execucao"]}</a> ' if x["ultima_execucao"] else ""
+        t.append(f'<tr><td><a href="/fonte/{x["id"]}">{esc(x["nome"])}</a></td><td class="alerta">{esc(x["estado"])}</td>'
+                 f'<td>{data_br(x["ultima_coleta_boa"]) if x["ultima_coleta_boa"] else "nunca"}</td><td>{ver}{esc(msg)}</td></tr>')
+    return "".join(t) + "</table><h2>Todas as coletas</h2>"
+
+
 def html_fonte(con, fid, p):
     f = FONTES.get(fid)
     if not f:
         return None
     p = {**p, "fonte": fid}
-    return pagina(f.nome, f"<h1>{esc(f.nome)}</h1><p class='sub'>{esc(f.publicador)} · atualização na origem: "
+    por_ano = [g for g in resumo(con, {**p, "agrupar": "ano", "limite": str(LIMITE_MAX)})["grupos"]
+               if g["grupo"] and re.fullmatch(r"[12][0-9]{3}", g["grupo"])]
+    anos_g = [str(a) for a in range(int(por_ano[0]["grupo"]), int(por_ano[-1]["grupo"]) + 1)] if por_ano else []
+    if len(anos_g) > 60:
+        anos_g = []
+    itens_g = {g["grupo"]: g["itens"] for g in por_ano}
+    graf = graficos.colunas(anos_g, [("Itens", [itens_g.get(a, 0) for a in anos_g])], inteiro=True,
+                            legenda="Itens no acervo por ano da data do registro" + (" (com os filtros abaixo)" if len(p) > 1 else ""))
+    if graf and (fid == "tce_receitas" or p.get("evento") == "Valor Pago"):
+        soma_g = {g["grupo"]: g["total"] for g in por_ano}
+        graf += graficos.colunas(anos_g, [("Soma", [soma_g.get(a) for a in anos_g])], dinheiro=True,
+                                 legenda="Soma dos valores por ano. O ano corrente ainda está incompleto")
+    return pagina(f.nome, f"<h1>{esc(f.nome)}</h1>{aviso_saude(con, fid)}<p class='sub'>{esc(f.publicador)} · atualização na origem: "
                           f"{esc(f.periodicidade)}</p><p>{esc(f.descricao)}</p>"
-                  + form_filtros(p, fid) + lista_html(con, p, fid),
+                  + graf + form_filtros(p, fid) + lista_html(con, p, fid),
                   trilha=[("/", "Início"), ("/#colecoes", "Coleções")])
 
 
@@ -939,7 +1011,7 @@ def html_atualizacoes(con, p):
     corpo = ("<h1>Registro de atualizações</h1><p>Cada coleta vira uma linha aqui, com o que entrou, mudou ou sumiu da origem. "
              "As linhas são encadeadas: o selo (hash SHA-256) de cada coleta inclui o selo da anterior, então qualquer "
              "edição posterior no histórico quebra a cadeia. <a href='/api/auditoria/verificar'>Conferir a cadeia agora</a>.</p>"
-             + tabela_execucoes(linhas) + nav)
+             + (html_saude(saude(con)) if pag == 1 else "") + tabela_execucoes(linhas) + nav)
     return pagina("Atualizações", corpo)
 
 
@@ -985,7 +1057,21 @@ def html_compras(d):
     partes = [f'<h1>Compras, contratos e aditivos · {esc(ano)}</h1><nav>{links}</nav>',
               f'<p class="sub">{esc(d["metodo"])}</p>']
     if d["serie"]:
-        partes.append('<h2>Resumo por ano (PNCP e portal municipal)</h2><div style="overflow:auto"><table>'
+        cres = sorted(d["serie"], key=lambda r: r["ano"])
+        partes.append('<h2>Resumo por ano (PNCP e portal municipal)</h2>')
+        partes.append(graficos.colunas(
+            [r["ano"] for r in cres],
+            [("Licitações no PNCP", [r["licitacoes"] for r in cres]),
+             ("Licitações no portal da Prefeitura", [r["licitacoes_portal"] for r in cres])],
+            legenda="Licitações publicadas por ano em cada origem", tabela=False, inteiro=True))
+        com_pncp = [r for r in cres if r["licitacoes"] or r["contratos"]]
+        partes.append(graficos.colunas(
+            [r["ano"] for r in com_pncp],
+            [("Homologado em licitações", [r["valor_homologado"] for r in com_pncp]),
+             ("Contratado", [r["valor_contratado"] for r in com_pncp])],
+            dinheiro=True, legenda="Valores no PNCP por ano. O PNCP só cobre o município a partir da adesão, "
+                                   "então anos antigos baixos não indicam menos compras", tabela=False))
+        partes.append('<div style="overflow:auto"><table>'
                       '<thead><tr><th>Ano</th><th class="n">Licitações</th><th class="n">Homologado</th>'
                       '<th class="n">Contratos</th><th class="n">Contratado</th><th class="n">Atas</th>'
                       '<th class="n">Aditivos</th><th class="n">Portal local</th></tr></thead><tbody>')
@@ -1053,6 +1139,7 @@ def html_sobre(base):
           ("/api/registros?fonte=tce_despesas&pessoa=NOME&desde=2026-01-01&ordem=-valor", "filtros por fornecedor, período e ordem"),
           ("/api/registros/1", "um item completo, com todas as versões que já teve"),
           ("/api/resumo?fonte=tce_despesas&agrupar=pessoa&desde=2026-01-01", "soma por fornecedor (também: orgao, mes, ano, evento, modalidade...)"),
+          ("/api/saude", "situação de cada fonte: em dia, atrasada ou com falha"),
           ("/api/execucoes", "registro de coletas"),
           ("/api/auditoria/verificar", "recalcula e confere toda a cadeia de hashes"),
           ("/llms.txt", "instruções resumidas para agentes de IA")]
@@ -1117,6 +1204,7 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 - GET /api/painel?ano=2025 : população, PIB nominal em BRL, receitas, repasses_correntes (total, FPM, SUS, FNDE) e pagamentos mensais. Sem ano usa o último disponível. Totais só para meses_comuns. null significa indisponível. Confira metodo.
 - Em ibge_cidade use dados.medida e dados.unidade. Janeiro indica o ano de referência. valor fica nulo para não somar indicadores com transações.
 - GET /api/resumo : totais agrupados. agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros
+- GET /api/saude : situação de cada fonte (última coleta boa, atraso, motivo de falha)
 - GET /api/execucoes e /api/execucoes/{{id}} : registro de coletas e eventos
 - GET /api/auditoria/verificar : confere a cadeia de hashes
 
@@ -1145,6 +1233,7 @@ def api_indice(base):
                                   "escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
                 "/api/registros/{id}": "item completo com histórico",
                 "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros",
+                "/api/saude": "situação de cada fonte: última coleta, última coleta boa, atraso e motivo de falha",
                 "/api/execucoes": "registro de coletas (parâmetros: fonte, limite, pagina)",
                 "/api/execucoes/{id}": "uma coleta e seus eventos (parâmetros: tipo, limite, pagina)",
                 "/api/auditoria/verificar": "recalcula a cadeia de hashes"},
@@ -1234,6 +1323,8 @@ class Manipulador(BaseHTTPRequestHandler):
             if c == "/api/painel":
                 return self.json(dados)
             return self.enviar(200, html_painel(dados))
+        if c == "/api/saude":
+            return self.json(saude(con))
         if c == "/busca":
             return self.enviar(200, html_busca(con, p))
         if c == "/sobre":
