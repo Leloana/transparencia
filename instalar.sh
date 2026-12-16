@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Instala ou atualiza o acervo no servidor. Pode rodar quantas vezes quiser.
-# - agenda as coletas e o vigia do site no crontab do usuário (não precisa de sudo)
+# - agenda as coletas, o vigia do site e o deploy automático (atualizar.sh) no crontab do usuário (não precisa de sudo)
 # - reinicia o site para carregar o código novo
 # - na primeira vez, dispara a carga histórica em segundo plano
 set -euo pipefail
@@ -16,6 +16,7 @@ cat >> "$TMP" <<EOF
 # >>> acervo-transparencia (gerenciado por $DIR/instalar.sh; não edite à mão)
 @reboot     $DIR/servidor.sh
 */5 * * * * $DIR/servidor.sh
+*/5 * * * * $DIR/atualizar.sh
 15 */3 * * * $DIR/coletar.sh --fontes pncp_contratos,pncp_licitacoes
 40 5 * * *  $DIR/coletar.sh --fontes tce_despesas,tce_receitas
 30 3 * * 0  $DIR/coletar.sh --verificar

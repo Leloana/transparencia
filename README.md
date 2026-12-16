@@ -35,10 +35,18 @@ Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8
 ## Deploy
 
 O código vive em https://github.com/Leloana/transparencia, e o servidor tem um clone em `~/transparencia`.
-Depois de enviar as mudanças (`git push`), atualize o servidor:
+O deploy é automático: a cada 5 minutos o servidor roda `atualizar.sh`, que confere o GitHub e,
+se houver commit novo, faz `git pull --ff-only` e `instalar.sh`. Basta dar `git push` no PC.
+
+- Se o site não subir com o código novo, ele volta sozinho para a versão anterior e não tenta de novo
+  aquele commit: corrija e envie um commit novo.
+- Se alguém editou arquivos direto no servidor, ele não apaga nada: para e avisa no log.
+- Log: `tail -f ~/transparencia/dados/logs/deploy.log`
+
+Para não esperar os 5 minutos:
 
 ```powershell
-ssh leloana@192.168.15.200 "cd ~/transparencia && git pull --ff-only && bash instalar.sh"
+ssh leloana@192.168.15.200 "~/transparencia/atualizar.sh; tail -5 ~/transparencia/dados/logs/deploy.log"
 ```
 
 Os dados em `~/transparencia/dados/` ficam fora do Git e não são tocados. Não use `scp` por cima do clone:
