@@ -25,11 +25,11 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import banco
+from . import banco, resumos
 from .privacidade import mascarar_obj
 from .tce_detalhe import normalizar_nome
 
-VERSAO_ESQUEMA = 1
+VERSAO_ESQUEMA = 2
 NOME_ARQUIVO = "acervo-publico.sqlite"
 FONTE_PNCP = "https://pncp.gov.br/app/editais/46634218000107/{ano}/{seq}"
 TOLERANCIA_CONCILIACAO = 0.01        # até 1% de diferença conta como "bate" (arredondamentos e estornos)
@@ -48,6 +48,7 @@ def arquivo():
 # ---------------------------------------------------------------- dicionário de dados
 
 TABELAS = {
+    **resumos.TABELAS,
     "meta": ("Quando e de qual coleta o banco foi gerado.", {
         "chave": "nome do dado", "valor": "valor"}),
     "despesa_evento": ("Uma linha por evento de despesa do TCE-SP (arquivo anual com classificação completa). "
@@ -140,6 +141,9 @@ TABELAS = {
 }
 
 INDICES = [
+    "CREATE UNIQUE INDEX ix_ficha ON ficha(licitacao_id)",
+    "CREATE INDEX ix_pagamento ON pagamento_mensal(mes, orgao)",
+    "CREATE INDEX ix_cobertura ON cobertura(ibge, fonte)",
     "CREATE INDEX ix_desp_ano_evento ON despesa_evento(ano, evento)",
     "CREATE INDEX ix_desp_subfuncao ON despesa_evento(subfuncao_codigo, ano)",
     "CREATE INDEX ix_desp_funcao ON despesa_evento(funcao_codigo, ano)",
@@ -153,6 +157,7 @@ INDICES = [
     "CREATE INDEX ix_contrato_forn ON contrato(fornecedor_documento)",
     "CREATE INDEX ix_lig_origem ON ligacao(origem_tipo, origem_id)",
     "CREATE INDEX ix_lig_destino ON ligacao(destino_tipo, destino_id)",
+    "CREATE INDEX ix_doc_registro ON documento(id_registro)",
     "CREATE INDEX ix_doc_data ON documento(data)",
     "CREATE INDEX ix_conc ON conciliacao(tipo, ano)",
     "CREATE INDEX ix_alerta ON alerta(tipo, ano)",
@@ -717,7 +722,17 @@ def gerar(origem=None, destino=None, hoje=None):
         dst.execute("PRAGMA journal_mode=OFF")
         dst.execute("PRAGMA synchronous=OFF")
         _criar(dst)
+        if origem is None:
+            src.execute("BEGIN")
         ultima = src.execute("SELECT id, hash, inicio FROM execucoes ORDER BY id DESC LIMIT 1").fetchone()
+        cobertura, pagamentos, controle = resumos.series(src)
+        _inserir(dst, "cobertura", cobertura)
+        _inserir(dst, "pagamento_mensal", pagamentos)
+        totais = {(m, o): v for m, o, v in dst.execute(
+            "SELECT mes,orgao,SUM(centavos) FROM pagamento_mensal GROUP BY mes,orgao")}
+        if totais != dict(controle):
+            raise ValueError("Pagamentos mensais divergentes por órgão")
+        del pagamentos, cobertura
         desp = despesas(src)
         lics = licitacoes_pncp(src)
         lig_desp, novas = ligar_despesas(desp, lics)
@@ -743,7 +758,9 @@ def gerar(origem=None, destino=None, hoje=None):
         _inserir(dst, "item", itens_)
         _inserir(dst, "contrato", contr)
         _inserir(dst, "ata", atas_)
-        _inserir(dst, "aditivo", aditivos(src))
+        termos = aditivos(src)
+        _inserir(dst, "aditivo", termos)
+        _inserir(dst, "ficha", resumos.fichas(todas, desp, lig_desp, contr, atas_, termos, TOLERANCIA_CONCILIACAO))
         _inserir(dst, "documento", docs)
         _inserir(dst, "receita", receitas(src))
         _inserir(dst, "dca", dca(src))

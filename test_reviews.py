@@ -286,6 +286,16 @@ class TestSomas(unittest.TestCase):
         self.assertTrue(rel[0]["removido_na_origem"])
         self.assertEqual(rel[0]["data"], "2026-01-10")
 
+    def test_ano_do_registro(self):
+        con = _db(self)
+        _tce(con)
+        params = dict(fonte="tce_despesas", evento="Valor Pago", agrupar="ano", ano="2026")
+        self.assertEqual(servidor.resumo(con, params)["grupos"][0]["total"], 100)
+        for filtros in (dict(ano="2025"), dict(desde="2026-02")):
+            self.assertEqual(servidor.resumo(con, params | filtros)["grupos"], [])
+        with self.assertRaises(ValueError):
+            servidor.resumo(con, params | dict(ano="26"))
+
     def test_resumo_por_fornecedor_e_por_evento(self):
         con = _db(self)
         _tce(con)

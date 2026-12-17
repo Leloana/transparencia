@@ -346,9 +346,14 @@ class TestNavegacao(unittest.TestCase):
     def test_inicio_llms_e_sitemap(self):
         con = _db(self)
         h = servidor.html_inicio(con, {}, "https://exemplo.org")
-        for trecho in ("id='como-navegar'", "id='para-ia'", "id='colecoes'", "/llms.txt", servidor.REPO,
+        for trecho in ("id='como-navegar'", "id='colecoes'", "/llms.txt", servidor.REPO,
                        'aria-current="page"', "application/ld+json", "0 de %d" % len(FONTES)):
             self.assertIn(trecho, h)
+        head, body = h.split("</head>")
+        self.assertIn("/llms.txt", head)
+        self.assertNotIn("agentes de IA", body)
+        self.assertNotIn("/llms.txt", body)
+        self.assertIn("<details id='colecoes'>", body)
         ld = json.loads(h.split('<script type="application/ld+json">')[1].split("</script>")[0])
         self.assertEqual(ld["@type"], "DataCatalog")
         self.assertEqual(ld["dataset"], [])

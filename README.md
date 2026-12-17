@@ -6,6 +6,14 @@ Só usa a biblioteca padrão do Python 3, sem `pip install`.
 
 O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos de pesquisa, fontes e pendências por cidade. Atualize a cobertura após a coleta com `python -m acervo.inventario`.
 
+## Consultas prontas
+
+O SQLite público (esquema 2) é regenerado no deploy e diariamente. Todas as consultas abaixo aceitam o prefixo `/api` para JSON. Listas aceitam `pagina` e `limite` (até 200).
+
+- [Fichas de compras](https://transparencia.myall.net.br/fichas) · filtre por ano da compra, q ou status=acima. Abra `/api/ficha?id=<licitacao_id>` com o identificador de `/api/fichas`. O pagamento vem dos exercícios detalhados disponíveis, inclusive quando posteriores à compra. Confira os vínculos e os aditivos antes de interpretar diferenças. A tabela ficha separa alta e média certeza e usa a tolerância de 1% das conciliações.
+- [Pagamentos mensais](https://transparencia.myall.net.br/pagamentos) · ano, orgao (nome exato) e q (fornecedor ou documento). A tabela pagamento_mensal guarda centavos. O total do ano inclui todos os meses observados e a comparação usa a interseção com o ano anterior. A classificação por área vem separada do arquivo anual.
+- [Cobertura](https://transparencia.myall.net.br/cobertura) · ibge, fonte, origem, indicador, q ou ausentes=1. A tabela cobertura registra períodos e lacunas internas. Indicadores previstos no inventário sem registro ativo ficam sem valor e sem data. Em fontes eventuais, um mês vazio pode não ter publicações.
+
 ## Fontes
 
 | id | O quê | Origem | Quando coleta |

@@ -25,7 +25,7 @@ from . import graficos
 from .saude import saude, RUINS
 from .compras import compras
 from .coletar import numero_normalizado
-from . import consultas, publico
+from . import consultas, publico, resumos
 from .fontes import FONTES, VIZINHOS, sem_acento
 from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
@@ -163,6 +163,11 @@ def filtros_registros(p):
     for campo in ("orgao", "pessoa"):
         if p.get(campo):
             w.append(f"r.{campo} LIKE ? ESCAPE '\\'"); a.append(like(p[campo]))
+    if p.get("ano"):
+        if not re.fullmatch("[12][0-9]{3}", p["ano"]):
+            raise ValueError("ano inválido: use AAAA")
+        w.append("r.data BETWEEN ? AND ?")
+        a.extend([p["ano"], p["ano"] + "-99"])
     if p.get("desde"):
         w.append("r.data >= ?"); a.append(data_param("desde", p["desde"]))
     if p.get("ate"):
@@ -383,6 +388,16 @@ main>p,main>h1,main>ul,main>ol:not(.lista),main>details>p{max-width:82ch}
 header{padding-top:28px;border-bottom:1px solid #ccc;padding-bottom:12px}
 header a.marca{color:#111;text-decoration:none;font-size:1.35em;font-weight:bold}
 header a.marca img{vertical-align:-5px;margin-right:12px;border:1px solid #ccc}
+.capa{max-width:1080px;margin:32px auto}
+.capa h1{font-size:clamp(1.55em,4vw,2.2em);line-height:1.15;margin:0 0 18px}
+.capa form{display:flex;gap:8px}
+.capa input{flex:1;min-width:0;padding:12px;border:1px solid #8796aa;font:16px Arial,sans-serif}
+.capa button{background:#103e67;border:none;padding:0 20px}
+#como-navegar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0 26px;margin:24px 0}
+#como-navegar a{border-top:1px solid #cad5dd;padding:14px 0;font-weight:bold;text-decoration:none;color:#103e67}
+#como-navegar a:hover{text-decoration:underline}
+#como-navegar small{display:block;color:#48535e;font:15px/1.5 Arial,sans-serif}
+.capa figure.vista img{max-height:185px}
 figure.vista{margin:20px 0 8px}
 figure.vista img{display:block;width:100%;height:auto;max-height:340px;object-fit:cover}
 figure.vista figcaption{color:#444;font-size:.75em;font-family:Arial,Helvetica,sans-serif;margin-top:4px}
@@ -414,6 +429,7 @@ button{font-size:1em;padding:4px 14px;border:1px solid #111;background:#111;colo
 dl{display:grid;grid-template-columns:220px 1fr;gap:6px 16px;margin:12px 0}
 dt{color:#444;font-family:Arial,Helvetica,sans-serif;font-size:.85em;padding-top:3px}
 dd{margin:0;word-break:break-word}
+.rolagem{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:.85em;margin:12px 0}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e5e5;vertical-align:top}
 th{border-bottom:2px solid #111}
@@ -462,7 +478,10 @@ def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
     trilha: [(endereço, texto)] do caminho até a página, mostrado acima do título."""
     secao = secao or next((u for u, nome in MENU if nome == titulo), None)
     atual = ' aria-current="page"'
-    menu = "".join(f'<a href="{u}"{atual if u == secao else ""}>{esc(nome)}</a>' for u, nome in MENU)
+    links = MENU
+    if secao == "/":
+        links = [("/", "Início"), ("/busca", "Busca avançada"), ("/dados", "Dados abertos"), ("/sobre", "Sobre")]
+    menu = "".join(f'<a href="{u}"{atual if u == secao else ""}>{esc(nome)}</a>' for u, nome in links)
     migalhas = ""
     if trilha:
         migalhas = '<p class="trilha">' + " › ".join(f'<a href="{u}">{esc(t)}</a>' for u, t in trilha) + " ›</p>"
@@ -481,11 +500,8 @@ def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
 <header><a class="marca" href="/"><img src="/estatico/bandeira.png" alt="Bandeira de Taquarituba" width="43" height="30">{esc(TITULO)}</a>
 <nav aria-label="Seções">{menu}</nav></header>
 <main id="conteudo">{migalhas}{corpo}</main>
-<footer>Dados públicos copiados automaticamente das fontes oficiais e limpos por script, sem edição manual.
-Sempre confira na origem antes de citar. Cada atualização fica registrada em
-<a href="/atualizacoes">Atualizações</a>, com hash encadeado para auditoria.
-<br>Código aberto em <a href="{REPO}">{REPO_CURTO}</a> ·
-<a href="/llms.txt">guia para agentes de IA</a> · <a href="/api">API JSON</a></footer>
+<footer>Confira os dados na fonte oficial antes de citar. · <a href="/atualizacoes">Atualizações</a> ·
+<a href="{REPO}">Código aberto</a></footer>
 </body></html>"""
 
 
@@ -917,6 +933,7 @@ def html_painel(d):
     links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>"
                        for a in d["anos"])
     corpo = [f"""<h1>Taquarituba em {ano}</h1>
+        {GUIA_RESUMOS}
         <p><a href="/temas">Ver os últimos dados de saúde, educação, saneamento, pessoal e repasses</a></p>
         <details open><summary>Escolher ano</summary>{links}</details>
         <div class="colunas"><h2>Quem mora aqui e quanto a cidade produz</h2>"""]
@@ -1025,25 +1042,25 @@ def html_inicio(con, p, base=""):
     grupos = [(a, nome, [por_id[i] for i in ids if i in por_id]) for a, nome, ids in GRUPOS]
     grupos.append(("outras", "Outras", [f for f in fontes if f["id"] not in agrupadas]))
     grupos = [g for g in grupos if g[2]]
-    guia = "".join(f"<tr><td><a href='{u}'>{esc(nome)}</a></td><td>{esc(desc)}</td></tr>" for u, _, nome, desc in GUIA)
-    corpo = ["<h1>Acervo de dados públicos de Taquarituba/SP</h1>",
+    corpo = ["""<div class="capa">
+             <h1>O que você procura em Taquarituba?</h1>
+             <form action="/busca" role="search"><input type="search" name="q" aria-label="Buscar no acervo"
+             placeholder="Ex. merenda, fornecedor ou CNPJ"><button>Buscar</button></form>""",
              '<figure class="vista"><img src="/estatico/vista.jpg" width="1600" height="414" '
              'alt="Vista de Taquarituba: lago com pista de caminhada, árvores e a cidade ao fundo">'
              f'<figcaption>{esc(IMAGENS[1][0])}. Foto de José Reynaldo da Fonseca, '
              f'<a href="{IMAGENS[1][2]}">Wikimedia Commons</a>, CC BY 2.5.</figcaption></figure>',
-             "<p>Orçamento, compras, pessoal, saúde, educação e saneamento do município, copiados automaticamente "
-             "dos portais oficiais, organizados e guardados com o histórico de cada mudança. "
-             "Os registros são os das fontes, com o link de origem em cada item. Os painéis somam e dividem esses "
-             "registros e explicam a conta no campo <code>metodo</code> da versão em JSON.</p>",
-             '<form class="filtros" action="/busca"><input name="q" placeholder="buscar em todo o acervo (ex.: merenda, nome do fornecedor, CNPJ)"> <button>Buscar</button></form>',
-             "<h2 id='como-navegar'>Por onde começar</h2>",
-             f"<table><tr><th>Página</th><th>O que você encontra</th></tr>{guia}</table>",
-             "<p class='meta'>Os painéis mostram um ano por vez e trazem os links para trocar de ano. "
-             "Todo registro tem o link da origem e as versões que já teve. "
-             "<a href='#para-ia'>Instruções para agentes de IA</a> no fim da página.</p>",
-             f"<h2 id='colecoes'>Coleções</h2><p>Os dados brutos, uma coleção por fonte oficial. "
-             f"{len(com_dados)} de {len(fontes)} já têm dados.</p>",
-             "<p class='indice'>" + " ".join(f"<a href='#{a}'>{esc(nome)} ({len(fs)})</a>" for a, nome, fs in grupos) + "</p>"]
+             "<div id='como-navegar'>"]
+    for url, titulo, detalhe in [
+            ("/painel", "Cidade em números", "População, receitas e pagamentos"),
+            ("/compras", "Compras e contratos", "Licitações, fornecedores e aditivos"),
+            ("/temas", "Gastos por área", "Saúde, educação e saneamento"),
+            ("/servicos", "Serviços públicos", "Matrículas, consultas e servidores"),
+            ("/regiao", "Comparar cidades", "Itaí, Fartura e Taguaí"),
+            ("/atualizacoes", "Atualizações", "O que mudou no acervo")]:
+        corpo.append(f"<a href='{url}'>{titulo}<small>{detalhe}</small></a>")
+    corpo.append("</div><details id='colecoes'><summary>Ver todas as coleções "
+                 f"({len(com_dados)} de {len(fontes)} com dados)</summary>")
     corpo.append("<div class='colunas'>")
     for a, nome, fs in grupos:
         corpo.append(f"<section><h3 id='{a}'>{esc(nome)}</h3><ol class='lista'>")
@@ -1060,30 +1077,7 @@ def html_inicio(con, p, base=""):
                 f"Última coleta: {data_br(f['ultima_coleta']) or 'nunca'}.</div></li>")
         corpo.append("</ol></section>")
     corpo.append("</div>")
-    ult = con.execute("SELECT * FROM execucoes ORDER BY id DESC LIMIT 5").fetchall()
-    if ult:
-        corpo.append("<h2>Últimas atualizações</h2>" + tabela_execucoes(ult) + "<p><a href='/atualizacoes'>ver todas</a></p>")
-    pares = "".join(f"<tr><td><a href='{u}'><code>{u}</code></a></td><td><a href='{api}'><code>{api}</code></a></td>"
-                    f"<td>{esc(desc)}</td></tr>" for u, api, _, desc in GUIA)
-    corpo.append(
-        "<h2 id='para-ia'>Para agentes de IA e programas</h2>"
-        "<ol>"
-        "<li>Leia <a href='/llms.txt'><code>/llms.txt</code></a>: fontes, endpoints e cuidados em texto curto.</li>"
-        "<li>Prefira a API às páginas. <a href='/api'><code>/api</code></a> lista os endpoints e "
-        "<a href='/api/fontes'><code>/api/fontes</code></a> diz o período e a quantidade de itens de cada coleção. "
-        "É só leitura, sem chave, com CORS liberado.</li>"
-        "<li>Coleção com 0 itens ainda não foi coletada ou veio vazia da origem (veja <code>ultima_coleta</code> "
-        "em <code>/api/fontes</code>). Ausência de dado não significa zero.</li>"
-        "<li>Não some eventos diferentes da mesma despesa (empenhado, liquidado, pago) nem indicadores com transações. "
-        "Em indicadores use <code>medida</code> e <code>unidade</code>.</li>"
-        "<li>Ao citar um número, informe o <code>link</code> de origem do item e a data da coleta.</li>"
-        f"<li>O código que coleta e calcula tudo é aberto: <a href='{REPO}'>{REPO_CURTO}</a>. "
-        f"As lacunas conhecidas estão no <a href='{REPO}/blob/main/TODO.md'>checklist de dados</a>.</li>"
-        "</ol>"
-        f"<table><tr><th>Página</th><th>Equivalente em JSON</th><th>Conteúdo</th></tr>{pares}"
-        "<tr><td><code>/fonte/&lt;id&gt;</code></td><td><code>/api/registros?fonte=&lt;id&gt;</code></td><td>Uma coleção.</td></tr>"
-        "<tr><td><code>/registro/&lt;n&gt;</code></td><td><code>/api/registros/&lt;n&gt;</code></td><td>Um item e seu histórico.</td></tr>"
-        "</table>")
+    corpo.append("</details></div>")
     ld = {"@context": "https://schema.org", "@type": "DataCatalog", "name": TITULO, "description": DESCRICAO,
           "url": base + "/", "inLanguage": "pt-BR", "isAccessibleForFree": True,
           "spatialCoverage": {"@type": "City", "name": "Taquarituba, São Paulo, Brasil", "identifier": "IBGE 3553807"},
@@ -1291,10 +1285,139 @@ def html_execucao(con, eid, p):
     return pagina(f"Coleta #{eid}", corpo, secao="/atualizacoes", trilha=[("/", "Início"), ("/atualizacoes", "Atualizações")])
 
 
+GUIA_RESUMOS = ('<nav aria-label="Consultas"><a href="/fichas">Fichas de compras</a>'
+                '<a href="/pagamentos">Pagamentos mensais</a><a href="/cobertura">Cobertura dos dados</a></nav>')
+
+
+def tabela_resumo(registros, campos):
+    def celula(r, k):
+        v = r.get(k)
+        if k == "ficha":
+            return f'<a href="/ficha{esc(qs({}, id=r["licitacao_id"]))}">{esc(r["chave"] or r["licitacao_id"])}</a>'
+        if k == "orgao" and "mes" in r and v:
+            return f'<a href="{esc(qs({}, ano=r["mes"][:4], orgao=v))}">{esc(v)}</a>'
+        if k == "id_registro" and v:
+            return f'<a href="/registro/{esc(v)}">Registro {esc(v)}</a>'
+        if v is None:
+            return "—"
+        if k in ("valor", "valor_global", "valor_acrescido", "valor_homologado", "pago", "empenhado",
+                 "liquidado", "reforco", "anulado", "alta", "media", "diferenca", "diferenca_alta"):
+            return reais(v)
+        if k in ("data", "vigencia_inicio", "vigencia_fim", "ultima_data", "coleta"):
+            return esc(data_br(v))
+        if isinstance(v, list):
+            return esc(", ".join(v)) or "—"
+        return esc(v)
+    cab = "".join(f"<th>{esc(t)}</th>" for t in campos.values())
+    corpo = "".join("<tr>" + "".join(f"<td>{celula(r, k)}</td>" for k in campos) + "</tr>" for r in registros)
+    return f'<div class="rolagem"><table><thead><tr>{cab}</tr></thead><tbody>{corpo}</tbody></table></div>'
+
+
+def corpo_ficha(d):
+    c, r = d["compra"], d["resumo"]
+    partes = [f'<h1>{esc(c["chave"] or c["licitacao_id"])}</h1>',
+              f'<p>{esc(c["objeto"] or "Compra citada no histórico do TCE")}</p>',
+              f'<p class="meta">{esc(c["licitacao_id"])} · {esc(c["situacao"] or c["origem"])}</p>']
+    if c["id_registro"]:
+        partes.append(f'<a href="/registro/{c["id_registro"]}">Registro da compra</a>')
+    if url_segura(c["link"]):
+        partes.append(f' · <a href="{esc(c["link"])}">Consultar no PNCP</a>')
+    if c["processo"] is not None:
+        partes.append(f'<p>Processo {esc(c["processo"])}/{esc(c["processo_ano"])}</p>')
+    partes.append(f'<h2>Pagamentos identificados · {reais(r["pago"]) or "sem valor disponível"}</h2>')
+    partes.append(tabela_resumo([{**r, "valor_homologado": c["valor_homologado"]}],
+                  dict(valor_homologado="Homologado", alta="Certeza alta", media="Certeza média",
+                       diferenca="Pago menos homologado", diferenca_alta="Diferença só com certeza alta")))
+    partes.append(f'<p>Exercícios detalhados do TCE · {esc(", ".join(map(str, d["anos_detalhados"])) or "nenhum")}</p>')
+    if r["status"] == "acima":
+        partes.append("<p><strong>O pagamento vinculado supera o homologado em mais de 1%.</strong> "
+                      + {"dentro": "Com apenas os vínculos de alta certeza, fica dentro da tolerância.",
+                         "sem_dado": "Não há pagamentos de alta certeza para repetir a comparação.",
+                         "acima": "A diferença persiste com apenas os vínculos de alta certeza."}[r["status_alta"]]
+                      + " Isso por si só não comprova irregularidade.</p>")
+    partes.append(f'<p class="meta">{esc(d["metodo"])}</p>')
+    for a in d["alertas"]:
+        partes.append(f'<p><strong>{esc(a["titulo"])}</strong> {esc(a["prova"])} {esc(a["nao_prova"])}</p>')
+    vigencia = dict(vigencia_inicio="Início", vigencia_fim="Fim")
+    for k, titulo, campos in [
+            ("contratos", "Contratos", dict(numero="Contrato", controle_pncp="Controle", fornecedor="Fornecedor",
+                                            valor_global="Global", **vigencia)),
+            ("aditivos", "Aditivos", dict(controle_contrato="Contrato", numero_termo="Termo", tipo="Tipo",
+                                         data="Assinatura", valor_acrescido="Acréscimo", vigencia_fim="Fim", objeto="Objeto")),
+            ("atas", "Atas", dict(numero="Ata", ano="Ano", **vigencia, cancelada="Cancelada (1 = sim)")),
+            ("empenhos", "Empenhos", dict(ano="Ano", orgao="Órgão", empenho="Número", fornecedor="Fornecedor",
+                                         empenhado="Empenhado", reforco="Reforço", anulado="Anulado",
+                                         liquidado="Liquidado", pago="Pago", metodo="Vínculo")),
+            ("pagamentos", "Pagamentos", dict(data="Data", orgao="Órgão", empenho="Empenho", fornecedor="Fornecedor",
+                                              valor="Pago", certeza="Certeza")),
+            ("itens", "Itens", dict(numero_item="Item", descricao="Descrição", quantidade="Qtd.", unidade="Unidade",
+                                    valor_homologado="Homologado", fornecedores="Vencedores", situacao="Situação")),
+            ("documentos", "Possíveis menções no Diário", dict(data="Data", edicao="Edição", texto="Publicação"))]:
+        if k != "empenhos":
+            campos["id_registro"] = "Fonte"
+        regs = d[k]
+        partes.append(f'<details{" open" if 0 < len(regs) <= 6 else ""}><summary>{titulo} ({len(regs)})</summary>')
+        partes.append(tabela_resumo(regs, campos) if regs else "<p>Nenhum registro vinculado nesta publicação.</p>")
+        partes.append("</details>")
+    return "".join(partes)
+
+
+def html_resumo(rota, d, p):
+    titulo = {"ficha": "Ficha da compra", "fichas": "Fichas de compras",
+              "pagamentos": "Pagamentos mensais", "cobertura": "Cobertura dos dados"}[rota]
+    partes = [GUIA_RESUMOS]
+    if rota == "ficha":
+        partes.append(corpo_ficha(d))
+    else:
+        partes.append(f'<h1>{titulo}</h1><form class="filtros">')
+        dica = {"fichas": "Objeto, fornecedor ou controle", "pagamentos": "Fornecedor ou documento",
+                "cobertura": "Cidade, fonte ou indicador"}[rota]
+        partes.append(f'<label>{dica} <input name="q" value="{esc(p.get("q"))}"></label> ')
+        if rota != "cobertura":
+            partes.append(f'<label>Ano <input name="ano" size="4" value="{esc(p.get("ano") or d.get("ano"))}"></label> ')
+        if rota == "pagamentos":
+            partes.append(f'<label>Órgão <input name="orgao" value="{esc(p.get("orgao"))}"></label> ')
+        partes.append('<button>Buscar</button></form>')
+        partes.append(f'<p class="meta">{esc(d["metodo"])}</p>')
+        if rota == "fichas":
+            partes.append('<p><a href="?status=acima">Acima do homologado</a> · <a href="/fichas">Todas</a></p>')
+            campos = dict(ficha="Compra", objeto="Objeto", valor_homologado="Homologado", pago="Pago",
+                          contratos="Contratos", aditivos="Aditivos", atas="Atas")
+        elif rota == "pagamentos":
+            ano = d["ano"]
+            partes.append(f'<h2>{ano} · {reais(d["pago"]) or "sem dados"}</h2>')
+            if d["meses_comuns"]:
+                var = f' ({d["variacao_pct"]:+.2f}%)'.replace(".", ",") if d["variacao_pct"] is not None else ""
+                partes.append(f'<p>Meses em comum ({", ".join(d["meses_comuns"])}) · '
+                              f'{ano-1} — {reais(d["anterior"])} · {ano} — {reais(d["comparavel"])}{var}</p>')
+            partes.append(tabela_resumo([dict(r, pago=r["centavos"]/100) for r in d["serie"]
+                                         if r["mes"].startswith(str(ano))],
+                                        dict(mes="Mês", pago="Pago", ultima_data="Último pagamento")))
+            if d["areas_arquivo_anual"]:
+                partes.append("<details><summary>Por área no arquivo anual do TCE</summary>"
+                              "<p>Fonte separada, sujeita a revisões. Não some estes valores aos mensais.</p>"
+                              + tabela_resumo(d["areas_arquivo_anual"], dict(funcao="Área", pago="Pago")) + "</details>")
+            campos = dict(mes="Mês", orgao="Órgão", fornecedor="Fornecedor", documento="Documento",
+                          eventos="Pagamentos", pago="Pago", id_registro="Exemplo")
+        else:
+            partes.append('<p><a href="?ausentes=1">Indicadores previstos sem registros</a> · <a href="/cobertura">Todos</a></p>')
+            campos = dict(cidade="Cidade", origem="Origem", indicador="Indicador", unidade="Unidade", observacao="Situação",
+                          primeira="De", ultima="Até", lacunas="Sem registro", coleta="Coleta", id_registro="Exemplo")
+        partes.append(f'<p>{d["total"]} resultados · página {d["pagina"]}</p>')
+        if d["registros"]:
+            partes.append(tabela_resumo(d["registros"], campos))
+        for n, texto in ((d["pagina"]-1, "Anterior"), (d["pagina"]+1, "Próxima")):
+            if 0 < n and (n-1)*d["limite"] < d["total"]:
+                partes.append(f'<a href="{esc(qs(p, pagina=n))}">{texto}</a> ')
+    partes.append(f'<p class="meta">Publicado em {esc(data_br(d["gerado_em"]))} · '
+                  f'<a href="/api/{rota}{esc(qs(p))}">JSON</a></p>')
+    return pagina(titulo, "".join(partes))
+
+
 def html_compras(d):
     ano = d["ano"]
     links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>" for a in d["anos"])
-    partes = [f'<h1>Compras, contratos e aditivos · {esc(ano)}</h1><nav>{links}</nav>',
+    partes = [GUIA_RESUMOS, f'<h1>Compras, contratos e aditivos · {esc(ano)}</h1><nav>{links}</nav>',
               f'<p class="sub">{esc(d["metodo"])}</p>']
     if d["serie"]:
         cres = sorted(d["serie"], key=lambda r: r["ano"])
@@ -1412,7 +1535,7 @@ Portal da Transparência federal. O mascaramento vale também para CPF escrito d
 em todas as páginas, na API e no CSV. Não é possível buscar por CPF completo.</p>
 <h2>API para programas e agentes de IA</h2>
 <p>Tudo é JSON, sem chave de acesso, só leitura. Endereço base: <code>{esc(base)}</code>.
-Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, desde, ate</code> (AAAA-MM-DD),
+Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, ano (AAAA), desde, ate</code> (AAAA-MM-DD),
 <code>valor_min, valor_max, escopo, removidos</code> (0 padrão, 1 ou todos), <code>ordem</code> (data, -data, valor, -valor, alterado),
 <code>limite</code> (até {LIMITE_MAX}), <code>pagina</code>, <code>formato=csv</code>. Sem <code>fonte</code>, a lista traz só Taquarituba. As coleções das cidades vizinhas só vêm quando pedidas pelo nome.</p><ol class="lista">{lis}</ol>
 <h2>Como conferir a auditoria</h2>
@@ -1441,6 +1564,9 @@ Código-fonte (coletores, limpeza e cálculos dos painéis): {REPO}
 Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 
 ## Receitas rápidas (uma ou duas chamadas)
+- Compras: /api/fichas?ano=2025 e /api/ficha?id=<licitacao_id>. Conferir certeza dos vínculos e anos_detalhados.
+- Pagamentos mensais: /api/pagamentos?ano=2026 (q=fornecedor ou documento, orgao=nome exato). Não somar com o TCE anual.
+- Períodos observados: /api/cobertura?ibge=3553807 (fonte, origem, indicador). Lacunas não significam zero.
 - Quanto se gastou com uma área: GET /api/gastos?ano=2025&subfuncao=12.306 (merenda). Também funcao=12 (educação), funcao=10 (saúde), acao=, programa=, elemento=3390, fonte_recurso=, fornecedor=<CNPJ>, orgao=. Devolve pago, empenhado_liquido, liquidado, divisão por fornecedor, licitação, fonte de recurso, ação, elemento e mês, conferência com a DCA e, na merenda, o repasse do PNAE.
 - Qualquer outra pergunta sobre gastos, licitações, contratos e Diário: GET /api/sql?q=SELECT ... (só leitura, até 5000 linhas e 10 s). Tabelas e exemplos em GET /api/dados. Em despesa_evento filtre sempre um evento: evento='Valor Pago' é o desembolso; Empenhado, Reforço, Anulação e Valor Liquidado são etapas do mesmo gasto e não se somam.
 - Exemplo: "quanto se gastou com merenda em 2025" = SELECT ROUND(SUM(valor),2) FROM despesa_evento WHERE ano=2025 AND evento='Valor Pago' AND subfuncao_codigo='12.306' (resultado esperado em 2025: 9977201.68, igual à linha "Demais Subfunções" da função 12 na DCA).
@@ -1464,7 +1590,7 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 ## Endpoints
 - GET /api : índice da API e parâmetros
 - GET /api/fontes : coleções, total de itens, período coberto e data da última coleta
-- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
+- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, ano (AAAA), desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
 - GET /api/registros/{{id}} : item completo e histórico de versões
 - Formato de /api/registros: {{"total", "soma_valor", "soma_aviso", "valores_ausentes", "soma_parcial", "pagina", "limite", "paginas", "registros": [{{"id", "fonte", "chave", "escopo", "removido_na_origem", "dados": {{"data", "valor", "orgao", "pessoa", "titulo", "link", ...campos da fonte}}}}]}}. Os campos comuns ficam dentro de dados.
 - Números de processo: q=83/2021 também acha 083/2021 e 83/21. O Diário Oficial (prefeitura_diario) guarda o resumo de cada matéria publicado pela Prefeitura, não o PDF inteiro: número que só aparece no PDF não é achado.
@@ -1505,7 +1631,7 @@ def api_indice(base):
                 "/api/temas": "contas anuais e saneamento, ano=AAAA opcional",
                 "/api/painel": "indicadores anuais e mensais, ano=AAAA opcional",
                 "/api/fontes": "coleções disponíveis e situação",
-                "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, desde, ate, valor_min, valor_max, "
+                "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, ano (AAAA), desde, ate, valor_min, valor_max, "
                                   "escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
                 "/api/registros/{id}": "item completo com histórico",
                 "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros. "
@@ -1515,6 +1641,10 @@ def api_indice(base):
                 "/api/execucoes/{id}": "uma coleta e seus eventos (parâmetros: tipo, limite, pagina)",
                 "/api/auditoria/verificar": "recalcula a cadeia de hashes e confere o estado atual contra os eventos",
                 "/api/auditoria/selo": "último selo da cadeia, para guardar fora do servidor",
+                "/api/fichas": "compras por ano, q, status (acima, dentro, sem_dado), pagina, limite",
+                "/api/ficha": "id=licitacao_id traz vínculos, itens, contratos, aditivos, atas, empenhos e pagamentos",
+                "/api/pagamentos": "pagamentos mensais por ano, orgao, q (fornecedor ou documento), pagina, limite",
+                "/api/cobertura": "períodos e lacunas por ibge, fonte, origem, indicador, q, pagina, limite",
                 "/api/gastos": "gasto por área num ano: ano, subfuncao (12.306), funcao, programa, acao, elemento, "
                                "fonte_recurso, fornecedor, orgao; com divisão por fornecedor, licitação e fonte e "
                                "conferência com a DCA",
@@ -1569,7 +1699,7 @@ def html_dados(con, p, resultado=None, erro=None):
     dl = dic["download"]
     tam = lambda b: f"{b / 1e6:.0f} MB" if b else ""
     partes = [
-        "<h1>Dados abertos e SQL</h1>",
+        "<h1>Dados abertos e SQL</h1>", GUIA_RESUMOS,
         "<p>Um banco SQLite com as tabelas do acervo já limpas e ligadas: cada evento de despesa do TCE-SP com "
         "função, subfunção, ação, elemento, fonte de recurso e histórico; empenhos com os totais de cada etapa; "
         "licitações do PNCP e as citadas nos históricos; contratos, atas, aditivos e itens; matérias do Diário "
@@ -1639,7 +1769,8 @@ def html_dados(con, p, resultado=None, erro=None):
 VAGAS = threading.BoundedSemaphore(PEDIDOS_SIMULTANEOS)
 VAGAS_DOWNLOAD = threading.BoundedSemaphore(2)
 DOWNLOADS_PUBLICOS = {"/dados/" + publico.NOME_ARQUIVO, "/dados/" + publico.NOME_ARQUIVO + ".gz"}
-ROTAS_PUBLICO = {"/dados", "/api/dados", "/api/gastos", "/api/sql", "/api/conciliacoes", "/api/alertas"}
+ROTAS_RESUMOS = {"/fichas", "/ficha", "/pagamentos", "/cobertura"}
+ROTAS_PUBLICO = ROTAS_RESUMOS | {"/api" + r for r in ROTAS_RESUMOS} | {"/dados", "/api/dados", "/api/gastos", "/api/sql", "/api/conciliacoes", "/api/alertas"}
 _AUDITORIA = {"chave": None, "quando": 0.0, "resultado": None}
 _AUDITORIA_TRAVA = threading.Lock()
 # O site não usa JavaScript: a política proíbe script de qualquer origem e só permite os recursos do próprio site.
@@ -1796,6 +1927,26 @@ class Manipulador(BaseHTTPRequestHandler):
         try:
             limite = time.monotonic() + CONSULTA_MAX_S
             con.set_progress_handler(lambda: time.monotonic() > limite, 20000)
+            rota = c.removeprefix("/api")
+            if rota in ROTAS_RESUMOS:
+                meta = consultas.meta(con)
+                if meta.get("versao_esquema", 1) < 2:
+                    raise consultas.SemBancoPublico("Novos resumos em preparação. Tente novamente em alguns minutos.")
+                if rota == "/ficha":
+                    if not p.get("id"):
+                        raise ValueError("Informe id da compra")
+                    d = resumos.detalhe(con, p["id"])
+                    if d is None:
+                        return (self.json({"erro": "Compra não encontrada"}, 404) if c.startswith("/api/")
+                                else self.enviar(404, pagina("Compra não encontrada", GUIA_RESUMOS + "<h1>Compra não encontrada</h1>")))
+                else:
+                    d = resumos.listar(con, rota[1:], p, inteiro(p.get("pagina"), 1, 1, 1000000),
+                                       inteiro(p.get("limite"), 40, 1, 200))
+                d.update(gerado_em=meta["gerado_em"], execucao_id=meta["execucao_id"],
+                         anos_detalhados=meta["anos_despesa_detalhada"])
+                if c.startswith("/api/"):
+                    return self.json(d)
+                return self.enviar(200, html_resumo(rota[1:], d, p))
             if c == "/api/gastos":
                 return self.json(consultas.gastos(con, p))
             if c == "/api/dados":

@@ -19,7 +19,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from acervo import banco, coletar, consultas, publico, servidor
+from acervo import banco, coletar, consultas, publico, resumos, servidor
 from acervo.coletar import texto_busca
 from acervo.fontes import ContasAnuais
 from acervo.tce_detalhe import (COLUNAS, TCEDespesasDetalhe, codigo_subfuncao, filtrar_zip,
@@ -303,6 +303,51 @@ class TestBancoPublico(unittest.TestCase):
         self.assertEqual(self.meta["linhas"]["despesa_evento"], 9)
         self.assertEqual(len(self.meta["sha256_sqlite"]), 64)
 
+    def test_ficha_realiza_cruzamentos_sem_duplicar(self):
+        d = resumos.detalhe(self.pub, "L5")
+        self.assertEqual(d["resumo"]["alta"], 500)
+        self.assertEqual(d["resumo"]["diferenca"], -300)
+        self.assertEqual(d["pagamentos"][0]["certeza"], "alta")
+        self.assertEqual(len(d["atas"]), 1)
+        self.assertEqual(len(d["itens"]), 1)
+        self.assertTrue(d["alertas"])
+        self.assertIsNone(resumos.detalhe(self.pub, "L37")["resumo"]["pago"])
+        self.assertIsNone(resumos.detalhe(self.pub, "inexistente"))
+
+    def test_certeza_altera_comparacao(self):
+        eventos = [dict(licitacao_id="L", ano=2025, orgao="P", empenho=i, evento="Valor Pago",
+                        valor=v, data="2025-01-01") for i, v in enumerate((95, 10))]
+        ligs = [dict(origem_id=f"2025|P|{i}", destino_id="L", certeza=k)
+                for i, k in enumerate(("alta", "media"))]
+        contratos = [dict(licitacao_id="L", controle_pncp=k) for k in ("C", "D")]
+        termos = [dict(controle_contrato="C")] * 3
+        r, = resumos.fichas({"L": {"valor_homologado": 100}}, eventos, ligs, contratos, [], termos, 0.01)
+        self.assertEqual((r["pago"], r["alta"], r["media"]), (105, 95, 10))
+        self.assertEqual((r["status"], r["status_alta"]), ("acima", "dentro"))
+        self.assertEqual((r["contratos"], r["aditivos"]), (2, 3))
+
+    def test_pagamentos_e_lacunas(self):
+        con = _db(self)
+        _rodar(con, "tce_despesas", [
+            (str(i), dict(data=mes+"-02", evento=ev, pessoa=f"JOSÉ {CPF}", orgao="P", valor=v))
+            for i, (mes, ev, v) in enumerate([
+                ("2024-01", "Valor Pago", 1), ("2025-01", "Valor Pago", 1.1),
+                ("2025-01", "Valor Pago", 0.2), ("2025-03", "Valor Pago", 50),
+                ("2025-03", "Empenhado", 50)])])
+        cobertura, pagamentos, controle = resumos.series(con)
+        self.assertEqual(controle["2025-01", "P"], 130)
+        self.assertNotIn(CPF, str(pagamentos))
+        publico._criar(con)
+        publico._inserir(con, "pagamento_mensal", pagamentos)
+        publico._inserir(con, "cobertura", cobertura)
+        d = resumos.listar(con, "pagamentos", {"ano":"2025", "q":"jose"}, 1, 1)
+        self.assertEqual((d["total"], d["pago"], d["meses_comuns"]), (2, 51.3, ["01"]))
+        self.assertEqual((d["comparavel"], d["anterior"], d["variacao_pct"]), (1.3, 1, 30))
+        r = resumos.listar(con, "cobertura", {"fonte":"tce_despesas"}, 1, 10)["registros"][0]
+        self.assertIn("2025-02", r["lacunas"])
+        self.assertNotIn("2025-03", r["lacunas"])
+        self.assertEqual(resumos.intervalo("2024-12", "2025-01"), ["2024-12", "2025-01"])
+
     def test_empenho_soma_etapas_separadas(self):
         e = self.q("SELECT * FROM empenho WHERE empenho='1-2025'")[0]
         self.assertEqual((e["empenhado"], e["liquidado"], e["pago"]), (1000.0, 1000.0, 1000.0))
@@ -431,6 +476,15 @@ class TestSiteDados(unittest.TestCase):
         self.assertIn("ainda não", json.loads(corpo)["erro"])
         self.assertEqual(self.get("/dados/acervo-publico.sqlite.gz")[0], 503)
         publico.gerar(hoje=HOJE)
+        for caminho in ("/fichas?q=alimentos", "/ficha?id=L5", "/pagamentos?ano=2025", "/cobertura?ibge=3553807"):
+            for prefixo in ("", "/api"):
+                status, _, corpo = self.get(prefixo + caminho)
+                self.assertEqual(status, 200, caminho)
+                self.assertNotIn(CPF.encode(), corpo)
+        self.assertEqual(self.get("/api/ficha?id=ausente")[0], 404)
+        self.assertEqual(self.get("/api/ficha")[0], 400)
+        self.assertEqual(self.get("/api/pagamentos?ano=20")[0], 400)
+        self.assertEqual(json.loads(self.get("/api/ficha?id=L5")[2])["resumo"]["pago"], 500)
         st, _, corpo = self.get("/api/gastos?ano=2025&subfuncao=12.306")
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(corpo)["pago"], 1510.0)
