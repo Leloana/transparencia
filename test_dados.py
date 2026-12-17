@@ -139,6 +139,11 @@ class TestArquivoAnualTCE(unittest.TestCase):
         with mock.patch.object(f, "publicado", return_value=True):
             self.assertEqual(f.escopos_padrao(dt.date(2027, 3, 1)), ["2026", "2027"])
 
+    def test_atas_do_ano_anterior_na_rotina(self):
+        from acervo.novas_fontes import PNCPAtas
+        self.assertEqual(PNCPAtas().escopos_padrao(dt.date(2026, 12, 17)), ["2025", "2026"])
+        self.assertEqual(PNCPAtas().escopos_padrao(dt.date(2027, 1, 5)), ["2026", "2027"])
+
     def test_codigos_e_historico(self):
         self.assertEqual(codigo_subfuncao("ASSISTÊNCIA À CRIANÇA E AO ADOSLESCENTE"), "243")
         self.assertEqual(codigo_subfuncao("Assistência à Pessoa Idosa"), "241")

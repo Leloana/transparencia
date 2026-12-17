@@ -465,7 +465,9 @@ class PNCPAtas:
     def escopos_padrao(self, hoje, desde=None):
         if desde:
             return [str(a) for a in range(max(desde, 2021), hoje.year + 1)]
-        return [str(hoje.year - 1), str(hoje.year)] if hoje.month == 1 else [str(hoje.year)]
+        # Uma ata vale até um ano (prorrogável): as publicadas no ano anterior seguem em uso e ainda recebem
+        # correções e cancelamentos. Sem elas o alerta "empenho depois do fim da ata" fica sem base.
+        return [str(hoje.year - 1), str(hoje.year)]
 
     def baixar(self, escopo):
         hoje = dt.date.today().strftime("%Y%m%d")
