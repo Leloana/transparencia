@@ -446,6 +446,48 @@ Estas são oportunidades para os quatro municípios. A existência de uma plataf
 - [ ] Turismo · meios de hospedagem, prestadores cadastrados, fluxo, calendário regional e gastos de infraestrutura. Separar estimativas de público de contagens verificadas.
 - [ ] Transporte intermunicipal, consórcios, rateio de custos e serviços compartilhados. Identificar a população atendida além da residente.
 
+## Banco público e consultas por área (16/12/2026)
+
+Feito: coletor do arquivo anual do TCE com todas as colunas (`tce_despesas_detalhe`), ligação empenho →
+licitação pelo histórico, banco público com tabelas ligadas, conciliações e alertas, `/api/gastos`, `/api/sql`,
+`/dados` e download do SQLite. Ver a seção "Banco público, gasto por área e SQL" do README. Falta:
+
+### Alta
+
+- [ ] Depois do deploy, o `--novas` traz só 2024 e 2025 de `tce_despesas_detalhe` (o TCE só publica o arquivo
+  de um ano depois que ele acaba, e cada ano ocupa uns 175 MB de memória até gravar). Os anos anteriores vêm um por
+  vez, cerca de 2 GB de download e 2 minutos cada: `for a in 2023 2022 2021; do ./coletar.sh --fontes tce_despesas_detalhe --escopos $a; done; ./publicar.sh`.
+  Depois, conferir no `/dados` que TCE x DCA bate em todos os anos.
+- [ ] Recoletar `pncp_itens` (`./coletar.sh --fontes pncp_itens --desde 2023`): sem a situação dos itens, o alerta
+  "licitação sem resultado" fica vazio.
+- [ ] Rodar `python3 -m acervo.manutencao --aplicar-busca` (depois de copiar o banco) para os itens antigos ganharem
+  os números normalizados na busca.
+
+### Média
+
+- [ ] Ver se o `id_despesa_detalhe` é estável entre as coletas semanais. Se for, ele resolve a chave instável do
+  `tce_despesas` (L7 das revisões): a API mensal poderia ser ligada a ele, e correções de valor deixariam de virar
+  remoção + item novo. Se não for, a conferência recusa a coleta (metade das chaves trocadas) e o log mostra.
+- [ ] Diário Oficial com texto integral: hoje o acervo guarda só o resumo de cada matéria que a Prefeitura publica.
+  O PDF inteiro precisa de extração de texto (e OCR nas edições escaneadas), o que pede ferramenta fora da
+  biblioteca padrão (`pdftotext`, `tesseract`). Caminho: usar `pdftotext` se estiver instalado no servidor e
+  guardar o texto como versão nova da matéria.
+- [ ] Ligação empenho → contrato: o histórico às vezes cita o contrato ("Contrato nº 12/2024"). Hoje a ligação é só
+  com a licitação, e da licitação ao contrato pelo PNCP.
+- [ ] Alerta de fornecedor sem contrato: filtrar órgãos públicos (Ministério da Fazenda, INSS, concessionárias) e
+  conferir no PNCP de 2021 a 2023, que a cópia local não tem.
+- [ ] Conciliação PNATE x subfunção de transporte escolar (12.361 com ação de transporte), como a do PNAE.
+
+### Baixa
+
+- [ ] Parquet por tabela: precisa de biblioteca fora da padrão (pyarrow ou DuckDB). O SQLite já abre direto no
+  DuckDB (`ATTACH`), então só vale se alguém pedir.
+- [ ] Datasette por cima do banco público. O `/api/sql` e o `/dados` cobrem o essencial sem dependência nova; o
+  Datasette pode rodar à parte, apontando para `dados/publico/acervo-publico.sqlite`.
+- [ ] Servidor MCP com ferramentas `gasto`, `fornecedor`, `licitacao` e `sql`. Com o SQL público, deixou de ser
+  prioridade.
+- [ ] Despesa detalhada dos municípios vizinhos (o mesmo zip traz todos): bastaria filtrar mais códigos IBGE.
+
 ## Pendências das revisões de 16/12/2026
 
 Vindas de `review-codex.md` e `review-lead.md`. O que foi corrigido e por quê está em `IMPLEMENTACAO-REVIEWS.md`.

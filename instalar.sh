@@ -25,6 +25,8 @@ cat >> "$TMP" <<EOF
 0 1 * * 3  $DIR/coletar.sh --fontes regiao
 20 2 8 * * $DIR/coletar.sh --fontes sinisa_esgoto,sinisa_agua,sinisa_residuos,sinisa_drenagem,cgu_emendas,tce_iegm,tse_eleicoes
 30 3 * * 0  $DIR/coletar.sh --verificar
+0 2 * * 0  $DIR/coletar.sh --fontes tce_despesas_detalhe
+30 7 * * *  $DIR/publicar.sh
 # <<< acervo-transparencia
 EOF
 crontab "$TMP"
@@ -51,10 +53,11 @@ if [ ! -f dados/.carga_inicial ]; then
   # O marcador só é gravado se a carga rodou de fato: 0 = tudo coletado, 2 = rodou com períodos que falharam
   # (ficam pendentes e o --pendentes dos próximos deploys refaz). 75 = outra coleta segurava a trava e nada
   # foi feito; 1 = todas as fontes falharam. Nesses casos o próximo deploy tenta a carga de novo.
-  nohup bash -c './coletar.sh --desde 2021; rc=$?; if [ $rc -eq 0 ] || [ $rc -eq 2 ]; then touch dados/.carga_inicial; fi' >/dev/null 2>&1 &
+  nohup bash -c './coletar.sh --desde 2021; rc=$?; if [ $rc -eq 0 ] || [ $rc -eq 2 ]; then touch dados/.carga_inicial; fi; ./publicar.sh' >/dev/null 2>&1 &
 else
   # Fonte acrescentada depois da primeira instalação: o cron só traz o período recente, então a carga
   # histórica dela é feita aqui, junto com os períodos que falharam antes (ex.: limite de pedidos do PNCP).
   # Se outra coleta estiver rodando, espera na fila. Sem nada a fazer, sai na hora.
-  nohup ./coletar.sh --novas --pendentes --desde 2021 >/dev/null 2>&1 &
+  # Depois, o banco público (/dados, /api/gastos, /api/sql) é refeito com o código novo.
+  nohup bash -c './coletar.sh --novas --pendentes --desde 2021; ./publicar.sh' >/dev/null 2>&1 &
 fi

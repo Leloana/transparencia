@@ -39,6 +39,7 @@ from .novas_fontes import (
     TCEResumoRegional,
     TesouroFiscal,
 )
+from .tce_detalhe import TCEDespesasDetalhe
 from .fontes_extra import CNPJ_MUNICIPIO, TCEObras, Transferegov, TSEEleicoes
 from .taquarituba_fontes import (
     CamaraProposicoes,
@@ -472,6 +473,18 @@ class ContasAnuais:
                     chave = self.funcoes.get(funcao)
                     if re.fullmatch(r"(10|12|17)\.[0-9]{3}", funcao):
                         chave = self.funcoes[funcao[:2]] + "_" + funcao[-3:]
+                    # Demais linhas do anexo, para a conferência com o TCE por função e subfunção
+                    # (/api/gastos). Nomes genéricos, para não mudar as chaves que já existiam.
+                    elif not chave and re.fullmatch(r"[0-9]{2}", funcao):
+                        chave = f"funcao_{funcao}"
+                    elif not chave and re.fullmatch(r"[0-9]{2}\.[0-9]{3}", funcao):
+                        chave = f"subfuncao_{funcao[:2]}_{funcao[-3:]}"
+                    elif not chave and re.fullmatch(r"FU[0-9]{2}", funcao):
+                        chave = f"funcao_{funcao[2:]}_demais_subfuncoes"
+                    elif conta == "Despesas Exceto Intraorçamentárias":
+                        chave = "despesas_exceto_intra"
+                    elif conta == "Despesas Intraorçamentárias":
+                        chave = "despesas_intra"
             if not chave:
                 continue
             if chave in itens or not isinstance(r["valor"], (int, float)):
@@ -625,7 +638,7 @@ class Regiao:
 
 
 FONTES = {f.id: f for f in (
-    TCEDespesas(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes(), PNCPAtas(), PNCPAditivos(), PNCPItens(),
+    TCEDespesas(), TCEDespesasDetalhe(), TCEReceitas(), PNCPContratos(), PNCPLicitacoes(), PNCPAtas(), PNCPAditivos(), PNCPItens(),
     IBGECidade(), IBGEIpca(), IBGEDemografia(), IBGEEconomiaAgro(), ContasAnuais(), TesouroFiscal(),
     Esgoto(), IBGEDomicilios(), Atendimentos(), CNESEstabelecimentos(), Escola(), FNDEPnae(), FNDEPnate(),
     Servidores(), CamaraServidores(), CamaraProposicoes(), PrefeituraConcursos(),

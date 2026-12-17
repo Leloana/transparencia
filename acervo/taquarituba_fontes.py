@@ -1031,6 +1031,10 @@ class PNCPItens:
                 "valor_unitario_homologado": v_unit_hom,
                 "valor_total_homologado": v_tot_hom,
                 "tem_resultado": bool(resultados),
+                # Situação do item na origem (Em andamento, Homologado, Deserto, Fracassado, Cancelado...):
+                # é o que mostra uma licitação parada, que só valor_homologado vazio não distingue.
+                "situacao_item": limpar_texto(it.get("situacaoCompraItemNome")),
+                "item_atualizado_pncp": it.get("dataAtualizacao"),
                 "resultados": len(resultados),
                 "resultado_indisponivel": bool(it.get("temResultado")) and not resultados,
                 "titulo": f"PNCP {a}/{s} item {num} · {desc[:120]}",

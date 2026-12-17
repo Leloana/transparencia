@@ -24,6 +24,8 @@ from .regiao import comparacao, FILTRO_REGIAO
 from . import graficos
 from .saude import saude, RUINS
 from .compras import compras
+from .coletar import numero_normalizado
+from . import consultas, publico
 from .fontes import FONTES, VIZINHOS, sem_acento
 from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
@@ -41,6 +43,7 @@ GUIA = [
     ("/compras", "/api/compras", "Compras e contratos", "Licitações, contratos, atas e aditivos cruzados com os pagamentos, com alertas de conferência."),
     ("/regiao", "/api/regiao", "Comparar cidades", "Taquarituba ao lado de Itaí, Fartura e Taguaí no mesmo ano."),
     ("/busca", "/api/registros", "Buscar", "Qualquer registro por palavra, fornecedor, órgão, período ou valor."),
+    ("/dados", "/api/dados", "Dados abertos e SQL", "Gasto por área, licitação e fornecedor, conciliações, alertas, consulta SQL e download do banco."),
     ("/atualizacoes", "/api/execucoes", "Atualizações", "O que cada coleta trouxe, mudou ou removeu, com a cadeia de hashes."),
     ("/sobre", "/api", "Sobre e API", "Como o acervo funciona, fontes, privacidade e exemplos da API."),
 ]
@@ -82,8 +85,8 @@ def motivo_sem_soma(p, agrupar=None):
     fonte = p.get("fonte")
     if not fonte:
         return "sem fonte escolhida a soma misturaria coleções diferentes (pagamentos, contratos, receitas)"
-    if fonte == "tce_despesas" and not p.get("evento") and agrupar != "evento":
-        return ("em tce_despesas o mesmo gasto aparece como empenho, liquidação e pagamento: "
+    if fonte in ("tce_despesas", "tce_despesas_detalhe") and not p.get("evento") and agrupar != "evento":
+        return (f"em {fonte} o mesmo gasto aparece como empenho, liquidação e pagamento: "
                 "escolha um evento (evento=Valor Pago para o desembolso) ou agrupe por evento")
     return SOMA_NAO_ADITIVA.get(fonte)
 
@@ -124,6 +127,9 @@ def url_segura(v):
 
 # ---------------------------------------------------------------- consultas
 
+_NUMERO_BUSCA = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d{1,6})/(\d{4}|\d{2})")
+
+
 def filtros_registros(p):
     """Monta o WHERE a partir dos parâmetros da URL. Devolve (sql, args)."""
     w, a = [FILTRO_REGIAO], list(VIZINHOS)
@@ -146,7 +152,14 @@ def filtros_registros(p):
         if termo_e_cpf(t):
             raise ValueError("busca por CPF completo não é permitida; o acervo mostra CPF só mascarado")
     for termo in termos:
-        w.append("r.busca LIKE ? ESCAPE '\\'"); a.append(like(termo))
+        num = _NUMERO_BUSCA.fullmatch(termo)
+        if num and numero_normalizado(num[1], num[2]):
+            # 83/2021, 083/2021 e 83/21 são o mesmo número: as coletas guardam a forma #83/2021# na busca
+            # Itens gravados antes da normalização não têm nenhuma marca #N/AAAA#: para eles vale o texto cru.
+            w.append("(r.busca LIKE ? ESCAPE '\\' OR (r.busca NOT LIKE '%#%/%#%' AND r.busca LIKE ? ESCAPE '\\'))")
+            a.extend([like(f"#{numero_normalizado(num[1], num[2])}#"), like(termo)])
+        else:
+            w.append("r.busca LIKE ? ESCAPE '\\'"); a.append(like(termo))
     for campo in ("orgao", "pessoa"):
         if p.get(campo):
             w.append(f"r.{campo} LIKE ? ESCAPE '\\'"); a.append(like(p[campo]))
@@ -200,6 +213,15 @@ def relacionados(con, r):
     origem corrige um deles, o item antigo é marcado como removido e entra um novo. Esta lista liga os
     registros do mesmo empenho, evento e mês, para a linhagem não se perder. Parcelas distintas do mesmo
     empenho também aparecem aqui: a lista mostra o vínculo, não afirma que houve correção."""
+    if r["fonte"] == "tce_despesas_detalhe":
+        d = json.loads(r["dados"])
+        return [{"id": x["id"], "data": x["data"], "valor": x["valor"], "evento": x["evento"],
+                 "removido_na_origem": bool(x["removido"])}
+                for x in con.execute(
+                    "SELECT r.id, r.data, r.valor, r.removido, json_extract(v.dados, '$.evento') AS evento "
+                    "FROM registros r JOIN versoes v ON v.hash = r.hash WHERE r.fonte = ? AND r.escopo = ? "
+                    "AND r.id != ? AND r.orgao IS ? AND json_extract(v.dados, '$.empenho') = ? ORDER BY r.data, r.id LIMIT 50",
+                    (r["fonte"], r["escopo"], r["id"], r["orgao"], d.get("empenho")))]
     if r["fonte"] != "tce_despesas":
         return []
     partes = r["chave"].split("|")
@@ -298,8 +320,16 @@ def resumo(con, p):
     if aviso:
         for g in grupos:
             g["total"] = None
+    total_grupos = con.execute(
+        f"SELECT COUNT(*) FROM (SELECT {expr} AS grupo FROM registros r JOIN versoes v ON v.hash = r.hash "
+        f"{where} GROUP BY grupo)", args).fetchone()[0]
+    pedido = p.get("limite")
     return {"agrupar": agrupar, "filtros": {k: v for k, v in p.items() if k not in ("agrupar", "limite")},
             "aviso": aviso,
+            "limite": limite, "limite_maximo": LIMITE_MAX, "total_grupos": total_grupos,
+            "truncado": total_grupos > len(grupos),
+            "aviso_limite": (f"limite pedido ({pedido}) acima do máximo; usado {LIMITE_MAX}"
+                             if pedido and pedido.isdigit() and int(pedido) > LIMITE_MAX else None),
             "metodo": "total é a soma de valor no grupo; itens_sem_valor não entram nela (ausência não é zero). "
                       "total fica null quando somar misturaria coisas diferentes (veja aviso).",
             "grupos": grupos}
@@ -408,7 +438,7 @@ ol.lista .valor{float:none;display:block}
 
 # Coleções da página inicial agrupadas por assunto. Fonte nova sem grupo cai em "Outras".
 GRUPOS = [
-    ("orcamento", "Orçamento e contas", ["tce_despesas", "tce_receitas", "tesouro_dca", "tesouro_fiscal", "cgu_emendas", "transferegov", "tce_iegm"]),
+    ("orcamento", "Orçamento e contas", ["tce_despesas", "tce_despesas_detalhe", "tce_receitas", "tesouro_dca", "tesouro_fiscal", "cgu_emendas", "transferegov", "tce_iegm"]),
     ("compras", "Compras e contratos", ["pncp_licitacoes", "pncp_contratos", "pncp_atas", "pncp_aditivos", "pncp_itens", "prefeitura_licitacoes", "tce_obras"]),
     ("atos", "Atos oficiais e Câmara", ["prefeitura_diario", "prefeitura_legislacao", "camara_proposicoes", "tse_eleicoes"]),
     ("pessoal", "Pessoal", ["prefeitura_cargos", "camara_cargos", "prefeitura_concursos"]),
@@ -1179,7 +1209,12 @@ def html_registro(con, rid, base=""):
             anterior = h["dados"]
     aviso = "<p class='erro'>Este item não aparece mais na fonte de origem. Mantido aqui como registro histórico.</p>" if r["removido"] else ""
     rel = relacionados(con, r)
-    if rel:
+    if rel and r["fonte"] == "tce_despesas_detalhe":
+        aviso += ("<p class='meta'>Outros eventos do mesmo empenho neste ano (empenho, reforço, anulação, liquidação "
+                  "e pagamento são etapas do mesmo gasto e não se somam): " + ", ".join(
+                      f"<a href='/registro/{x['id']}'>#{x['id']}</a> {esc(x['evento'])} {data_br(x['data'])} {reais(x['valor'])}"
+                      + (" (removido)" if x["removido_na_origem"] else "") for x in rel) + "</p>")
+    elif rel:
         aviso += ("<p class='meta'>Outros lançamentos do mesmo empenho, evento e mês. Podem ser parcelas distintas "
                   "ou, quando um deles aparece como removido, uma correção de data ou valor feita na origem "
                   "(a chave do TCE inclui data e valor): " + ", ".join(
@@ -1405,6 +1440,14 @@ Base: {base}
 Código-fonte (coletores, limpeza e cálculos dos painéis): {REPO}
 Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 
+## Receitas rápidas (uma ou duas chamadas)
+- Quanto se gastou com uma área: GET /api/gastos?ano=2025&subfuncao=12.306 (merenda). Também funcao=12 (educação), funcao=10 (saúde), acao=, programa=, elemento=3390, fonte_recurso=, fornecedor=<CNPJ>, orgao=. Devolve pago, empenhado_liquido, liquidado, divisão por fornecedor, licitação, fonte de recurso, ação, elemento e mês, conferência com a DCA e, na merenda, o repasse do PNAE.
+- Qualquer outra pergunta sobre gastos, licitações, contratos e Diário: GET /api/sql?q=SELECT ... (só leitura, até 5000 linhas e 10 s). Tabelas e exemplos em GET /api/dados. Em despesa_evento filtre sempre um evento: evento='Valor Pago' é o desembolso; Empenhado, Reforço, Anulação e Valor Liquidado são etapas do mesmo gasto e não se somam.
+- Exemplo: "quanto se gastou com merenda em 2025" = SELECT ROUND(SUM(valor),2) FROM despesa_evento WHERE ano=2025 AND evento='Valor Pago' AND subfuncao_codigo='12.306' (resultado esperado em 2025: 9977201.68, igual à linha "Demais Subfunções" da função 12 na DCA).
+- De qual licitação veio um pagamento: despesa_evento.licitacao_id → licitacao (chave ano|modalidade|número, objeto, homologado, link do PNCP). A tabela ligacao diz como cada ligação foi feita e a certeza.
+- Conferências entre fontes (TCE x DCA, merenda x PNAE, pago x homologado): GET /api/conciliacoes?ano=2025. Alertas com regra, prova e o que não provam: GET /api/alertas?ano=2025.
+- Banco inteiro para análise local: /dados/acervo-publico.sqlite (ou .gz). Abre com sqlite3, DuckDB ou Datasette.
+
 ## Por onde começar
 1. GET /api/fontes para ver quais coleções têm dados (itens > 0), o período coberto e a última coleta. Coleção com 0 itens ainda não foi coletada neste servidor (ultima_coleta nulo) ou veio vazia da origem.
 2. Para uma pergunta ampla, use o painel pronto mais próximo (lista abaixo). Para um item específico, use /api/registros com filtros.
@@ -1423,13 +1466,15 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 - GET /api/fontes : coleções, total de itens, período coberto e data da última coleta
 - GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
 - GET /api/registros/{{id}} : item completo e histórico de versões
+- Formato de /api/registros: {{"total", "soma_valor", "soma_aviso", "valores_ausentes", "soma_parcial", "pagina", "limite", "paginas", "registros": [{{"id", "fonte", "chave", "escopo", "removido_na_origem", "dados": {{"data", "valor", "orgao", "pessoa", "titulo", "link", ...campos da fonte}}}}]}}. Os campos comuns ficam dentro de dados.
+- Números de processo: q=83/2021 também acha 083/2021 e 83/21. O Diário Oficial (prefeitura_diario) guarda o resumo de cada matéria publicado pela Prefeitura, não o PDF inteiro: número que só aparece no PDF não é achado.
 - GET /api/regiao?ano=2025 : Taquarituba, Itaí, Fartura e Taguaí. Compare apenas valores disponíveis no mesmo ano e meses_sus_referencia. A fonte regiao contém somente municípios vizinhos. Para dados locais, filtre a fonte municipal desejada.
 - GET /api/compras?ano=2025 : cruzamento PNCP (licitações, contratos, atas, aditivos) x TCE-SP (Valor Pago por CNPJ) x portal municipal, com alertas objetivos de conferência (Lei 14.133/2021).
 - GET /api/servicos?ano=2025 : serie anual com gastos, matrículas, Ideb, consultas, quadro de pessoal e SINISA. ano seleciona detalhes de escola, folhas e sus. Padrão última DCA. Leia metodo. Use medida e unidade nos registros, sem somar totais com cargos. Procedimentos não representam pacientes únicos.
 - GET /api/temas?ano=2025 : cinco áreas, variação, valores por habitante, conferência com o TCE e último Censo de esgoto. Sem ano usa a última DCA. Leia metodo, base e esgotamento.ano. Em tesouro_dca e ibge_esgoto use medida e unidade, sem somar subtotais. contas contém IDs para /api/registros/{{id}}.
 - GET /api/painel?ano=2025 : população, PIB nominal em BRL, receitas, repasses_correntes (total, FPM, SUS, FNDE) e pagamentos mensais. Sem ano usa o último disponível. Totais só para meses_comuns. null significa indisponível. Confira metodo.
 - Em ibge_cidade use dados.medida e dados.unidade. Janeiro indica o ano de referência. valor fica nulo para não somar indicadores com transações.
-- GET /api/resumo : totais agrupados. agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros. total vem null (com aviso) quando a soma misturaria coisas diferentes: em tce_despesas passe evento=Valor+Pago (ou agrupe por evento); sem fonte não há soma. itens_sem_valor não entram no total
+- GET /api/resumo : totais agrupados (até {LIMITE_MAX} grupos; total_grupos e truncado avisam quando há mais). agrupar = orgao | pessoa | mes | ano | escopo | qualquer campo dos dados (ex.: evento, modalidade, situacao). Aceita os mesmos filtros de /api/registros. total vem null (com aviso) quando a soma misturaria coisas diferentes: em tce_despesas passe evento=Valor+Pago (ou agrupe por evento); sem fonte não há soma. itens_sem_valor não entram no total
 - Em /api/registros, soma_valor segue a mesma regra (null com soma_aviso). valores_ausentes conta itens sem valor, que ficam fora da soma; soma_parcial=true quando há ausentes
 - GET /api/saude : situação de cada fonte (última coleta boa, atraso, motivo de falha)
 - GET /api/execucoes e /api/execucoes/{{id}} : registro de coletas e eventos
@@ -1437,7 +1482,8 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 - GET /api/auditoria/selo : último selo da cadeia, para guardar fora do servidor e comparar depois
 
 ## Como usar bem
-- Campos comuns em todo item: data, valor (reais, float), orgao, pessoa (fornecedor), titulo, link (página na origem).
+- Campos comuns em todo item (dentro de dados em /api/registros): data, valor (reais, float), orgao, pessoa (fornecedor), titulo, link (página na origem).
+- pncp_atas não traz vencedor nem valor (o PNCP não os põe na ata): os vencedores estão em pncp_itens e na tabela ata do banco público (fornecedores_itens).
 - Em tce_despesas, o mesmo empenho aparece em vários eventos (Empenhado, Valor Liquidado, Valor Pago, Anulação, Reforço). Para saber quanto foi pago, filtre evento=Valor+Pago ou agrupe por evento; não some todos os eventos juntos.
 - Em tce_receitas, valores negativos são deduções (por exemplo, a parte do ICMS e do FPM que vai para o FUNDEB).
 - Itens com removido_na_origem=true sumiram da fonte; são mantidos como histórico.
@@ -1468,13 +1514,132 @@ def api_indice(base):
                 "/api/execucoes": "registro de coletas (parâmetros: fonte, limite, pagina)",
                 "/api/execucoes/{id}": "uma coleta e seus eventos (parâmetros: tipo, limite, pagina)",
                 "/api/auditoria/verificar": "recalcula a cadeia de hashes e confere o estado atual contra os eventos",
-                "/api/auditoria/selo": "último selo da cadeia, para guardar fora do servidor"},
+                "/api/auditoria/selo": "último selo da cadeia, para guardar fora do servidor",
+                "/api/gastos": "gasto por área num ano: ano, subfuncao (12.306), funcao, programa, acao, elemento, "
+                               "fonte_recurso, fornecedor, orgao; com divisão por fornecedor, licitação e fonte e "
+                               "conferência com a DCA",
+                "/api/sql": "consulta SQL só de leitura no banco público (q=SELECT ...)",
+                "/api/dados": "dicionário das tabelas do banco público, exemplos de SQL e links de download",
+                "/api/conciliacoes": "conferências entre fontes (tipo, ano, status, chave)",
+                "/api/alertas": "alertas com regra, prova e o que não provam (tipo, ano)",
+                "/dados/acervo-publico.sqlite": "banco público inteiro (também .gz)"},
             "fontes": list(FONTES)}
+
+
+# ---------------------------------------------------------------- banco público (/dados)
+
+def tabela_publica(con, tabela, p, filtros):
+    w, a = [], []
+    for campo in filtros:
+        v = p.get(campo)
+        if v:
+            w.append(f"{campo} = ?"); a.append(int(v) if campo == "ano" and v.isdigit() else v)
+    where = ("WHERE " + " AND ".join(w)) if w else ""
+    limite = inteiro(p.get("limite"), 100, 1, LIMITE_MAX)
+    pag = inteiro(p.get("pagina"), 1, maximo=PAGINA_MAX)
+    total = con.execute(f"SELECT COUNT(*) FROM {tabela} {where}", a).fetchone()[0]
+    linhas = con.execute(f"SELECT * FROM {tabela} {where} ORDER BY ano DESC, rowid LIMIT ? OFFSET ?",
+                         [*a, limite, (pag - 1) * limite])
+    return {"tabela": tabela, "descricao": publico.TABELAS[tabela][0], "filtros": {k: p[k] for k in filtros if p.get(k)},
+            "total": total, "pagina": pag, "limite": limite, "registros": [dict(r) for r in linhas]}
+
+
+def _link_sql(q):
+    return "/dados?q=" + urllib.parse.quote(q)
+
+
+def html_dados(con, p, resultado=None, erro=None):
+    proprio = con is None
+    if proprio:
+        con = consultas.abrir()
+    try:
+        m = consultas.meta(con)
+        dic = consultas.dicionario(con)
+        anos = m.get("anos_despesa_detalhada") or []
+        ano = anos[-1] if anos else None
+        conc = con.execute("SELECT tipo, chave, descricao, valor_a, valor_b, diferenca, status FROM conciliacao "
+                           "WHERE ano = ? AND tipo != 'pago_x_homologado' ORDER BY tipo, chave", (ano,)).fetchall()
+        alerts = con.execute("SELECT tipo, ano, titulo, valor, prova, nao_prova FROM alerta "
+                             "ORDER BY ano DESC, coalesce(valor, 0) DESC LIMIT 40").fetchall()
+        n_alertas = con.execute("SELECT COUNT(*) FROM alerta").fetchone()[0]
+    finally:
+        if proprio:
+            con.close()
+    q = p.get("q", "")
+    dl = dic["download"]
+    tam = lambda b: f"{b / 1e6:.0f} MB" if b else ""
+    partes = [
+        "<h1>Dados abertos e SQL</h1>",
+        "<p>Um banco SQLite com as tabelas do acervo já limpas e ligadas: cada evento de despesa do TCE-SP com "
+        "função, subfunção, ação, elemento, fonte de recurso e histórico; empenhos com os totais de cada etapa; "
+        "licitações do PNCP e as citadas nos históricos; contratos, atas, aditivos e itens; matérias do Diário "
+        "Oficial com números de processo normalizados; contas anuais (DCA); repasses do FNDE. "
+        "Mais as conferências automáticas entre fontes e os alertas, cada um com a regra que o gerou.</p>",
+        f"<p class='meta'>Gerado em {esc(data_br(m.get('gerado_em', '')))} a partir da coleta "
+        f"<a href='/atualizacoes/{esc(m.get('execucao_id'))}'>#{esc(m.get('execucao_id'))}</a> (selo "
+        f"<code>{esc((m.get('selo_execucao') or '')[:16])}</code>). Despesa detalhada: "
+        f"{esc(', '.join(str(a) for a in anos) or 'ainda não coletada')}. CPF sempre mascarado.</p>",
+        "<h2>Baixar</h2><ul>"
+        f"<li><a href='{dl['sqlite_gz']}'>acervo-publico.sqlite.gz</a> {tam(dl.get('bytes_gz'))} · SHA-256 "
+        f"<code>{esc(dl.get('sha256_gz') or '')}</code></li>"
+        f"<li><a href='{dl['sqlite']}'>acervo-publico.sqlite</a> {tam(dl.get('bytes_sqlite'))} · SHA-256 "
+        f"<code>{esc(dl.get('sha256_sqlite') or '')}</code></li></ul>"
+        "<p class='meta'>Abre com sqlite3, DuckDB (<code>ATTACH 'acervo-publico.sqlite'</code>) ou Datasette. "
+        "O dicionário completo está em <a href='/api/dados'>/api/dados</a>.</p>",
+        "<h2>Perguntas prontas</h2><ul>"
+        + (f"<li><a href='/api/gastos?ano={ano}&amp;subfuncao=12.306'>Merenda (12.306) em {ano}</a>: total pago, "
+           "por fornecedor, por licitação, por fonte de recurso, conferência com a DCA e repasse do PNAE</li>"
+           f"<li><a href='/api/gastos?ano={ano}&amp;funcao=10'>Saúde em {ano}</a> · "
+           f"<a href='/api/gastos?ano={ano}&amp;funcao=12'>Educação em {ano}</a></li>" if ano else "")
+        + "".join(f"<li><a href='{esc(_link_sql(s))}'>{esc(perg)}</a></li>" for perg, s in consultas.EXEMPLOS)
+        + "</ul>",
+        "<h2>Consultar com SQL</h2>"
+        f"<p class='meta'>Só SELECT, até {consultas.SQL_MAX_LINHAS} linhas e {consultas.SQL_MAX_S} s por consulta. "
+        "Em despesa_evento, filtre sempre um evento (as etapas não se somam): <code>evento='Valor Pago'</code> "
+        "para o desembolso.</p>"
+        "<form method='get' action='/dados'><textarea name='q' rows='6' style='width:100%;font-family:monospace'>"
+        f"{esc(q)}</textarea><p><button type='submit'>Consultar</button></p></form>",
+    ]
+    if erro:
+        partes.append(f"<p class='erro'>{esc(erro)}</p>")
+    if resultado:
+        cab = "".join(f"<th>{esc(c)}</th>" for c in resultado["colunas"])
+        corpo = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in linha) + "</tr>"
+                        for linha in resultado["linhas"][:500])
+        partes.append(f"<p class='meta'>{len(resultado['linhas'])} linhas em {resultado['segundos']} s"
+                      + (" (cortado no limite)" if resultado["truncado"] else "")
+                      + (" · mostrando 500" if len(resultado["linhas"]) > 500 else "")
+                      + f" · <a href='/api/sql?q={esc(urllib.parse.quote(q))}'>mesmo resultado em JSON</a></p>"
+                      f"<div style='overflow:auto'><table><tr>{cab}</tr>{corpo}</table></div>")
+    if conc:
+        linhas = "".join(f"<tr><td>{esc(c['descricao'])}</td><td>{reais(c['valor_a'])}</td><td>{reais(c['valor_b'])}</td>"
+                         f"<td>{reais(c['diferenca'])}</td><td>{esc(c['status'])}</td></tr>" for c in conc)
+        partes.append(f"<h2>Conferências de {ano}</h2><p class='meta'>TCE-SP contra as contas anuais (DCA) por função "
+                      "e subfunção, sem as despesas intraorçamentárias, e a merenda ao lado do repasse do PNAE. Todas "
+                      "as conferências em <a href='/api/conciliacoes'>/api/conciliacoes</a>.</p>"
+                      "<table><tr><th>o que se compara</th><th>primeira fonte</th><th>segunda fonte</th>"
+                      f"<th>diferença</th><th>situação</th></tr>{linhas}</table>")
+    if alerts:
+        itens = "".join(f"<li><strong>{esc(a['titulo'])}</strong>"
+                        + (f" · {reais(a['valor'])}" if a["valor"] is not None else "")
+                        + f"<br><span class='meta'>Mostra: {esc(a['prova'])}. Não mostra: {esc(a['nao_prova'])}.</span></li>"
+                        for a in alerts)
+        partes.append(f"<h2>Alertas</h2><p class='meta'>{n_alertas} alertas, gerados por regras explícitas. Alerta "
+                      "não é acusação: cada um diz o que prova e o que não prova. Todos em "
+                      f"<a href='/api/alertas'>/api/alertas</a>.</p><ul>{itens}</ul>")
+    partes.append("<h2>Tabelas</h2>" + "".join(
+        f"<details><summary><code>{esc(n)}</code> · {esc(t['descricao'])}</summary><table>"
+        + "".join(f"<tr><td><code>{esc(c)}</code></td><td>{esc(d)}</td></tr>" for c, d in t["colunas"].items())
+        + "</table></details>" for n, t in dic["tabelas"].items()))
+    return pagina("Dados abertos e SQL", "".join(partes))
 
 
 # ---------------------------------------------------------------- HTTP
 
 VAGAS = threading.BoundedSemaphore(PEDIDOS_SIMULTANEOS)
+VAGAS_DOWNLOAD = threading.BoundedSemaphore(2)
+DOWNLOADS_PUBLICOS = {"/dados/" + publico.NOME_ARQUIVO, "/dados/" + publico.NOME_ARQUIVO + ".gz"}
+ROTAS_PUBLICO = {"/dados", "/api/dados", "/api/gastos", "/api/sql", "/api/conciliacoes", "/api/alertas"}
 _AUDITORIA = {"chave": None, "quando": 0.0, "resultado": None}
 _AUDITORIA_TRAVA = threading.Lock()
 # O site não usa JavaScript: a política proíbe script de qualquer origem e só permite os recursos do próprio site.
@@ -1562,6 +1727,8 @@ class Manipulador(BaseHTTPRequestHandler):
         caminho = url.path.rstrip("/") or "/"
         p = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
         api = caminho.startswith("/api")
+        if caminho in DOWNLOADS_PUBLICOS:
+            return self.baixar_publico(caminho)
         if not VAGAS.acquire(timeout=ESPERA_VAGA_S):
             msg = "servidor ocupado; tente de novo em instantes"
             return (self.json({"erro": msg}, 503) if api
@@ -1575,6 +1742,8 @@ class Manipulador(BaseHTTPRequestHandler):
             self.rotear(con, caminho, p)
         except ValueError as e:
             self.json({"erro": str(e)}, 400) if api else self.enviar(400, pagina("Erro", f"<h1>Pedido inválido</h1><p>{esc(e)}</p>"))
+        except (consultas.SemBancoPublico, consultas.Ocupado) as e:
+            self.json({"erro": str(e)}, 503) if api else self.enviar(503, pagina("Indisponível", f"<h1>Indisponível</h1><p>{esc(e)}.</p>"))
         except sqlite3.OperationalError as e:
             if "interrupt" not in str(e):
                 raise
@@ -1588,8 +1757,61 @@ class Manipulador(BaseHTTPRequestHandler):
                 con.close()
             VAGAS.release()
 
+    def baixar_publico(self, caminho):
+        """Download do banco público, fora das vagas das páginas: até DOWNLOADS_SIMULTANEOS por vez."""
+        arq = publico.pasta() / caminho.rsplit("/", 1)[1]
+        if not arq.exists():
+            return self.json({"erro": "o banco público ainda não foi gerado neste servidor"}, 503)
+        if not VAGAS_DOWNLOAD.acquire(blocking=False):
+            return self.json({"erro": "muitos downloads ao mesmo tempo; tente de novo em instantes"}, 503)
+        try:
+            tamanho = arq.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip" if arq.suffix == ".gz" else "application/vnd.sqlite3")
+            self.send_header("Content-Length", str(tamanho))
+            self.send_header("Content-Disposition", f'attachment; filename="{arq.name}"')
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if self.command != "HEAD":
+                with open(arq, "rb") as f:
+                    while bloco := f.read(1 << 20):
+                        self.wfile.write(bloco)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            VAGAS_DOWNLOAD.release()
+
+    def rotear_publico(self, c, p):
+        if c == "/api/sql":
+            return self.json(consultas.executar_sql(p.get("q")))
+        if c == "/dados" and p.get("q"):
+            try:
+                resultado, erro = consultas.executar_sql(p["q"]), None
+            except ValueError as e:
+                resultado, erro = None, str(e)
+            return self.enviar(200, html_dados(None, p, resultado, erro))
+        con = consultas.abrir()
+        try:
+            limite = time.monotonic() + CONSULTA_MAX_S
+            con.set_progress_handler(lambda: time.monotonic() > limite, 20000)
+            if c == "/api/gastos":
+                return self.json(consultas.gastos(con, p))
+            if c == "/api/dados":
+                return self.json(consultas.dicionario(con))
+            if c == "/api/conciliacoes":
+                return self.json(tabela_publica(con, "conciliacao", p, ("tipo", "ano", "status", "chave")))
+            if c == "/api/alertas":
+                return self.json(tabela_publica(con, "alerta", p, ("tipo", "ano")))
+            return self.enviar(200, html_dados(con, p))
+        finally:
+            con.close()
+
     def rotear(self, con, c, p):
         m = re.fullmatch
+        if c in ROTAS_PUBLICO:
+            return self.rotear_publico(c, p)
         if c == "/":
             return self.enviar(200, html_inicio(con, p, self.base()))
         if c in ("/compras", "/api/compras"):

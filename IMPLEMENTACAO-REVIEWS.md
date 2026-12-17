@@ -82,7 +82,7 @@ Gravidade: Crítica, Alta, Média, Baixa. Status: Corrigido, Parcial, Pendente, 
 - **Site rodando sobre uma cópia do banco** (porta 8471, já desligado): todas as páginas e APIs deram 200, sem CPF
   válido em nenhuma saída. `/api/painel` 2025 com os mesmos totais oficiais; `/api/compras` 2024 com
   `valor_homologado` 24.310.571,31; aditivos de 2026: 10, somando 1.228.350,81 (o valor esperado pelo Lead), e 0 em
-  2025; `/api/registros?fonte=tce_despesas&evento=Valor Pago&ano=2025` soma 172.375.791,27; `/api/resumo` sem
+  2025; `/api/registros?fonte=tce_despesas&evento=Valor+Pago&desde=2025-01-01&ate=2025-12-31` soma 172.375.791,27; `/api/resumo` sem
   evento devolve total nulo com aviso. Respostas em até 2,8 s; `/api/auditoria/verificar` em 4,8 s na primeira vez e
   imediata depois (guardada). Na cópia, a auditoria só acusou 472 brutos ausentes, porque os brutos não foram
   copiados. `checar_site` contra a cópia: ok.
@@ -191,7 +191,7 @@ S3 e S4, e S5.
 - [ ] `tail ~/transparencia/dados/logs/deploy.log` sem erro e sem `dados/.deploy_bloqueado`.
 - [ ] `/api/auditoria/verificar` com `ok: true` e `registros_conferidos` igual ao total de registros.
 - [ ] `/api/painel?ano=2025`: receita 196.012.198,39 e pago 172.375.791,27.
-- [ ] `/api/registros?fonte=tce_despesas&ano=2025`: `soma_valor` nulo com `soma_aviso`; com `evento=Valor Pago`, soma igual ao pago do painel.
+- [ ] `/api/registros?fonte=tce_despesas&desde=2025-01-01&ate=2025-12-31`: `soma_valor` nulo com `soma_aviso`; com `evento=Valor Pago`, soma igual ao pago do painel.
 - [ ] `/api/compras?ano=2026`: 10 aditivos somando 1.228.350,81; em 2025, zero aditivos.
 - [ ] `/api/registros/261098` (e outros que o Lead listou): CPF mascarado; `/busca?q=<CPF>` dá 400.
 - [ ] Depois da recoleta: `/api/compras?ano=2024` com itens somando 24.310.571,31 e sem compras que não fecham.

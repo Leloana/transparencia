@@ -11,6 +11,7 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
 | id | O quê | Origem | Quando coleta |
 |---|---|---|---|
 | `tce_despesas` | Empenhos, liquidações e pagamentos (Prefeitura, Câmara, previdência) | API do TCE-SP | todo dia 05:40 |
+| `tce_despesas_detalhe` | Os mesmos eventos de despesa com função, subfunção, programa, ação, elemento, fonte de recurso, modalidade, histórico do empenho e a licitação citada nele | Arquivo anual em massa do TCE-SP (`despesas-AAAA.zip`) | domingo às 02:00 |
 | `tce_receitas` | Receitas arrecadadas por mês | API do TCE-SP | todo dia 05:40 |
 | `pncp_contratos` | Contratos da Prefeitura | API do PNCP | a cada 3 horas |
 | `pncp_licitacoes` | Licitações e compras diretas | API do PNCP | a cada 3 horas |
@@ -270,6 +271,52 @@ Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8
 No máximo 8 pedidos ao mesmo tempo (os demais esperam 15 s e recebem 503), consulta cortada em 30 s (503), busca com
 até 200 caracteres e 10 termos, página até 20000. As respostas têm CSP sem script, `nosniff` e `Referrer-Policy`.
 
+## Banco público, gasto por área e SQL
+
+A pergunta "quanto se gastou com merenda em 2025, com quem e por qual licitação" precisava de 25 chamadas e de
+um download de 2 GB. Agora sai em uma: `/api/gastos?ano=2025&subfuncao=12.306`.
+
+- **Arquivo anual do TCE (`acervo/tce_detalhe.py`).** O `despesas-AAAA.zip` (cerca de 2 GB, todos os municípios)
+  é lido enquanto chega: a resposta passa direto pelo descompactador, só as linhas de Taquarituba ficam (uns 35 MB
+  por ano, guardados como bruto) e no fim o CRC-32 e o tamanho são conferidos com o diretório central do zip.
+  Download truncado ou corrompido vira erro, nunca coleta pela metade. A chave é o `id_despesa_detalhe` do TCE.
+  O TCE só publica o arquivo de um ano depois que ele acaba (e segue corrigindo): a rotina de domingo pega o último
+  ano fechado, e o ano corrente quando o arquivo aparecer. A carga automática traz os dois últimos anos fechados
+  (cada ano ocupa uns 175 MB de memória até gravar); os anteriores vêm um por vez:
+  `./coletar.sh --fontes tce_despesas_detalhe --escopos 2023`.
+  O código da subfunção sai da tabela da Portaria 42/1999 pelo nome (o arquivo só traz o nome); nome que não está
+  na tabela fica sem código. Duas grafias erradas do próprio TCE ("SERVIÇOS URBNOS", "ADOSLESCENTE") estão mapeadas.
+- **Licitação citada no histórico.** O histórico dos empenhos traz, num formato regular, a licitação de origem
+  (`Licitacao de Registro de Precos: 000009/24 - Ano Mod.: 2024 - Modalidade: PREGAO ELETRONICO - No Mod.: 5`).
+  Em 2025, 35% dos eventos citam uma licitação. Com o PNCP, a ligação é de certeza alta quando modalidade, número e
+  processo apontam a mesma compra, e média quando só um deles bate; sem PNCP, a licitação entra como
+  `historico_tce`. "Ano Mod." sozinho (descrição de veículo) não conta.
+- **Banco público (`acervo/publico.py`, `publicar.sh`).** Um SQLite à parte, refeito todo dia às 07:30 a partir do
+  estado atual do acervo, com CPF mascarado: `despesa_evento`, `empenho`, `fornecedor`, `licitacao`, `contrato`,
+  `ata` (com os vencedores tirados dos itens), `aditivo`, `item`, `documento` (Diário com números normalizados e
+  busca FTS5), `receita`, `dca`, `repasse`, `ligacao` (com método e certeza), `conciliacao` e `alerta`. A tabela
+  `meta` guarda a coleta e o selo usados. O arquivo novo substitui o antigo de uma vez.
+- **Conciliações.** TCE x DCA por função e subfunção, sem as despesas intraorçamentárias (elemento com modalidade
+  91): em 2025 as 14 funções e os totais batem ao centavo. As subfunções que a DCA não lista (a 12.306, por
+  exemplo) são comparadas com a linha "Demais Subfunções". A merenda paga aparece ao lado do repasse do PNAE
+  (informativo: não é para bater). Pago ligado a cada licitação x homologado no PNCP.
+- **Alertas, cada um com a regra, o que prova e o que não prova:** licitação sem resultado há mais de 90 dias
+  (todos os itens Em andamento no PNCP), pagamento com base em licitação de 4 ou mais anos antes, empenho depois do
+  fim da única ata da compra (um alerta por ata e ano), fornecedor PJ com R$ 50 mil ou mais no ano sem licitação no
+  histórico nem contrato ou item no PNCP, e dispensa emergencial do mesmo fornecedor de um contrato que venceu até
+  180 dias antes. Alerta não é acusação.
+- **Site e API.** `/dados` (página com download, perguntas prontas, formulário SQL que funciona sem JavaScript,
+  conferências, alertas e dicionário), `/api/gastos`, `/api/sql?q=SELECT ...` (só SELECT, sem PRAGMA nem ATTACH,
+  `randomblob` bloqueado, até 5000 linhas, 10 s e 2 consultas ao mesmo tempo), `/api/dados` (dicionário e exemplos),
+  `/api/conciliacoes`, `/api/alertas` e o download `/dados/acervo-publico.sqlite` (ou `.gz`), que tem limite
+  próprio de 2 downloads ao mesmo tempo e não ocupa as vagas das páginas.
+- **Outros ajustes:** `/api/resumo` devolve `total_grupos`, `truncado` e `aviso_limite`; a busca acha 83/2021,
+  083/2021 e 83/21 como o mesmo número (as coletas gravam `#83/2021#` na busca; para os itens antigos, rode
+  `python3 -m acervo.manutencao --aplicar-busca`); `pncp_itens` guarda a situação de cada item; a DCA guarda
+  todas as linhas pagas do anexo I-E; o `llms.txt` traz receitas prontas e o formato exato das respostas.
+
+Gerar à mão: `./publicar.sh` (ou `python3 -m acervo.publico`). Log em `dados/logs/publico.log`.
+
 ## Deploy
 
 O código vive em https://github.com/Leloana/transparencia, e o servidor tem um clone em `~/transparencia`.
@@ -308,7 +355,7 @@ cd ~/transparencia && python3 -m acervo.manutencao       # diagnóstico só de l
 
 ## Testar no Windows
 
-`python -B -W error -m unittest` roda os testes (128, um deles só no Linux). `test_reviews.py` cobre as correções das
+`python -B -W error -m unittest` roda os testes (147, um deles só no Linux). `test_dados.py` cobre o arquivo anual do TCE, o banco público, `/api/gastos`, `/api/sql` e `/dados`. `test_reviews.py` cobre as correções das
 revisões de 16/12/2026 (ver `IMPLEMENTACAO-REVIEWS.md`), inclusive o site de ponta a ponta num banco temporário.
 
 ```powershell

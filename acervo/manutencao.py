@@ -4,7 +4,7 @@ Por padrão só LÊ o banco (abre em modo somente leitura) e imprime um relatór
 
   python3 -m acervo.manutencao                       # relatório completo (sem reler os arquivos brutos)
   python3 -m acervo.manutencao --banco /tmp/copia.db # roda numa cópia
-  python3 -m acervo.manutencao --aplicar-busca       # mascara CPF na coluna de busca (ver abaixo)
+  python3 -m acervo.manutencao --aplicar-busca       # refaz a coluna de busca: CPF mascarado e números N/AAAA
 
 O que o relatório responde:
   cadeia          a cadeia de execuções e o estado atual de cada registro conferem com os eventos selados?
@@ -19,7 +19,8 @@ O que o relatório responde:
   datas           registros cuja data pode ter sido preenchida por suposição pelo código antigo
 
 --aplicar-busca reescreve só a coluna registros.busca (texto de pesquisa, fora da cadeia de auditoria),
-trocando CPFs completos pela forma mascarada. Não toca em versões, eventos, execuções nem arquivos brutos,
+trocando CPFs completos pela forma mascarada e acrescentando os números de processo no formato
+#N/AAAA# (para 83/2021, 083/2021 e 83/21 se acharem). Não toca em versões, eventos, execuções nem arquivos brutos,
 então /api/auditoria/verificar continua ok. Faça uma cópia do banco antes. Para desfazer, restaure a cópia.
 As versões antigas continuam com o CPF no banco (o site não as mostra sem máscara): apagar isso do histórico
 exige um mecanismo de redação auditada, descrito no TODO.md, e não é feito por este script.
@@ -31,8 +32,8 @@ import sys
 from collections import Counter, defaultdict
 
 from . import banco
-from .fontes import sem_acento
-from .privacidade import CAMPOS_URL, mascarar_texto, tem_cpf
+from .coletar import texto_busca
+from .privacidade import CAMPOS_URL, mascarar_obj, tem_cpf
 
 
 def abrir(caminho, escrita=False):
@@ -148,11 +149,13 @@ def datas(con):
 
 
 def aplicar_busca(con, simular):
+    """Refaz registros.busca a partir da versão atual de cada item: CPF mascarado e números de processo
+    normalizados (#83/2021#), como as coletas novas gravam."""
     trocas = []
-    for rid, busca in con.execute("SELECT id, busca FROM registros"):
-        nova = mascarar_texto(busca)
+    for rid, busca, dados in con.execute("SELECT r.id, r.busca, v.dados FROM registros r JOIN versoes v ON v.hash=r.hash"):
+        nova = texto_busca(mascarar_obj(json.loads(dados)))
         if nova != busca:
-            trocas.append((sem_acento(nova), rid))
+            trocas.append((nova, rid))
     if not simular and trocas:
         with con:
             con.executemany("UPDATE registros SET busca=? WHERE id=?", trocas)

@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import gzip
 import json
+import re
 import sys
 import time
 import traceback
@@ -127,6 +128,27 @@ def escopos_pendentes(con, fonte_id):
 VAZIOS = (None, "", [], {})
 
 
+_NUMERO = re.compile(r"(?<![\d./])(\d{1,3}(?:\.\d{3})+|\d{1,6})\s*/\s*(\d{4}|\d{2})(?![\d/])")
+
+
+def numero_normalizado(numero, ano):
+    """'083', '21' -> '83/2021'; '1.234', '2024' -> '1234/2024'. Ano de 2 dígitos vira 20AA.
+    Devolve None quando o 'ano' não é um ano plausível (CNPJ 46.634.218/0001, por exemplo)."""
+    if len(ano) == 4 and not ano.startswith(("19", "20")):
+        return None
+    n = int(numero.replace(".", ""))
+    a = int(ano)
+    return f"{n}/{a + 2000 if a < 100 else a}"
+
+
+def texto_busca(dados):
+    """Texto da coluna registros.busca: todos os campos, sem acento, mais os números no formato N/AAAA
+    marcados como #N/AAAA#, para que 83/2021, 083/2021 e 83/21 se achem."""
+    texto = sem_acento(" ".join(str(v) for v in dados.values() if v not in (None, "")))
+    numeros = sorted({n for m in _NUMERO.finditer(texto) if (n := numero_normalizado(m[1], m[2]))})
+    return texto + ("".join(f" #{n}#" for n in numeros) if numeros else "")
+
+
 def ativos_do_escopo(con, fonte_id, escopo):
     """Itens ativos do período, com os dados da versão atual."""
     linhas = con.execute(
@@ -186,7 +208,7 @@ def aplicar(con, execucao_id, fonte_id, escopo, itens, quando, cont, avisos):
         texto = canonico(dados)
         h = sha256(texto)
         con.execute("INSERT OR IGNORE INTO versoes(hash, dados) VALUES (?, ?)", (h, texto))
-        busca = sem_acento(" ".join(str(v) for v in dados.values() if v not in (None, "")))
+        busca = texto_busca(dados)
         cols = (escopo, h, dados.get("data"), dados.get("valor"), dados.get("orgao"), dados.get("pessoa"),
                 dados.get("titulo"), busca)
         r = existentes.get(chave)
