@@ -708,9 +708,10 @@ def alertas(dst, hoje):
 
 # ---------------------------------------------------------------- geração
 
-def gerar(origem=None, destino=None, hoje=None):
+def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
     """Gera o banco público. Devolve o resumo (também gravado em meta)."""
-    hoje = hoje or dt.date.today()
+    from .analises import BRASILIA
+    hoje = hoje or dt.datetime.now(BRASILIA).date()
     destino = Path(destino) if destino else arquivo()
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_suffix(".tmp")
@@ -795,6 +796,19 @@ def gerar(origem=None, destino=None, hoje=None):
                         [(k, json.dumps(v, ensure_ascii=False)) for k, v in meta.items()])
         dst.commit()
         dst.execute("VACUUM")
+        if com_analises:
+            del desp, emps, itens_, docs, lics, todas, novas, contr, atas_, termos, lig_desp, lig_d
+            from . import prontos
+            analitico = destino.parent / (prontos.BANCO + ".tmp")
+            pacote = analitico.with_suffix(".zip.tmp")
+            analitico.unlink(missing_ok=True)
+            try:
+                resumo = prontos.preparar(src, dst, analitico, hoje, meta)
+                print("Análises prontas", resumo["paginas"], flush=True)
+            except Exception:
+                analitico.unlink(missing_ok=True)
+                pacote.unlink(missing_ok=True)
+                raise
         dst.close()
         dst = None
         os.replace(tmp, destino)
@@ -802,6 +816,9 @@ def gerar(origem=None, destino=None, hoje=None):
         with open(destino, "rb") as f, gzip.open(str(gz) + ".tmp", "wb", compresslevel=6) as g:
             shutil.copyfileobj(f, g, 1 << 20)
         os.replace(str(gz) + ".tmp", gz)
+        if com_analises:
+            os.replace(pacote, destino.parent / prontos.PACOTE)
+            os.replace(analitico, destino.parent / prontos.BANCO)
         meta["sha256_sqlite"] = _sha256(destino)
         meta["sha256_gz"] = _sha256(gz)
         meta["bytes_sqlite"], meta["bytes_gz"] = destino.stat().st_size, gz.stat().st_size
@@ -827,9 +844,26 @@ def _sha256(caminho):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--destino", help="arquivo de saída (padrão: dados/publico/acervo-publico.sqlite)")
+    ap.add_argument("--se-mudou", action="store_true", help="pula a publicação se não houve eventos novos no dia")
     a = ap.parse_args(argv)
+    if a.se_mudou and not a.destino and arquivo().exists():
+        from . import prontos
+        anterior = prontos.abrir(pasta())
+        if anterior is not None:
+            try:
+                info = json.loads(anterior.execute("SELECT dados FROM catalogo").fetchone()[0])
+            finally:
+                anterior.close()
+            src = banco.conectar(somente_leitura=True)
+            try:
+                evento = src.execute("SELECT 1 FROM eventos WHERE execucao_id>? LIMIT 1",
+                                     (info["execucao_id"] or 0,)).fetchone()
+            finally:
+                src.close()
+            if not evento and info["gerado_em"][:10] == dt.date.today().isoformat():
+                return 0
     inicio = dt.datetime.now()
-    meta = gerar(destino=a.destino)
+    meta = gerar(destino=a.destino, com_analises=True)
     print(f"[{inicio:%Y-%m-%d %H:%M:%S}] banco público gerado em {(dt.datetime.now() - inicio).seconds} s: "
           f"{json.dumps(meta['linhas'], ensure_ascii=False)}", flush=True)
     return 0

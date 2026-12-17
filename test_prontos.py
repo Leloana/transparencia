@@ -1,0 +1,149 @@
+"""Publicação de análises com o mesmo banco e servidor usados no deploy."""
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from acervo import analises, banco, prontos, publico, servidor
+from test_dados import _cenario, _rodar, HOJE, CPF
+
+
+class TestProntos(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        raiz = Path(tmp.name)
+        for campo, valor in (("PASTA_DADOS", raiz), ("ARQUIVO_BANCO", raiz/"acervo.db")):
+            troca = patch.object(banco, campo, valor)
+            troca.start()
+            cls.addClassCleanup(troca.stop)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.closing(banco.conectar()) as c:
+            _cenario(c)
+            _rodar(c, "tce_despesas", [
+                (str(i), dict(data="2025-01-15", evento=evento, pessoa=nome, orgao="Prefeitura",
+                              fornecedor_documento=doc, valor=v))
+                for i, (nome, doc, evento, v) in enumerate([
+                    ("JADE", "22.222.222/0001-22", "Valor Pago", 125.35),
+                    ("JADE", "22.222.222/0001-22", "Valor Pago", -5.35),
+                    ("JADE", "22.222.222/0001-22", "Empenhado", 999),
+                    ("Outro", "33.333.333/0001-33", "Valor Pago", 30),
+                    ("FULANO", CPF, "Valor Pago", 50)])], "2025-01")
+            _rodar(c, "tesouro_fiscal", [(k, dict(data="2025-12-31", indicador=k, medida=v, ano=2025,
+                periodo_referencia="6B", unidade="BRL")) for k, v in [
+                    ("loa_dotacao_atualizada", 400), ("rreo_despesa_paga", 200)]])
+            _rodar(c, "pncp_itens", [(str(i), dict(ano_compra=2024, sequencial_compra=5, numero_item=i,
+                descricao="Arroz   branco", unidade_medida=un, valor_unitario_homologado=v,
+                tem_resultado=True, fornecedor_documento="22.222.222/0001-22", pessoa="JADE"))
+                for i, (un, v) in enumerate([("kg", 4), ("KG", 6), ("pacote", 11)])], "2024")
+            publico.gerar(hoje=HOJE, com_analises=True)
+        srv = servidor.ThreadingHTTPServer(("127.0.0.1", 0), servidor.Manipulador)
+        cls.base = f"http://127.0.0.1:{srv.server_port}"
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        cls.addClassCleanup(srv.server_close)
+        cls.addClassCleanup(srv.shutdown)
+
+    def get(self, rota):
+        with urllib.request.urlopen(self.base + rota, timeout=5) as r:
+            dados = r.read()
+            self.assertNotIn(CPF.encode(), dados)
+            return dados, r.headers
+
+    def api(self, consulta):
+        return json.loads(self.get("/api/pronto/" + consulta)[0])
+
+    def test_cache_nao_recalcula(self):
+        with patch.object(servidor, "painel", side_effect=AssertionError):
+            for rota in (*prontos.PAINEIS, "ficha?id=L5", "painel?ano=2025"):
+                for prefixo in ("/", "/api/"):
+                    corpo, h = self.get(prefixo+rota)
+                    self.assertEqual(h["X-Acervo"], "precalculado")
+                    if prefixo == "/api/":
+                        self.assertIn("publicacao", json.loads(corpo))
+
+    def test_recortes_respeitam_filtros(self):
+        for url in ("gastos?ano=2025", "gastos?subfuncao=12.306&ano=2025", "pagamentos?ano=2025"):
+            _, h = self.get("/api/"+url)
+            self.assertEqual(h["X-Acervo"], "precalculado")
+        dados, h = self.get("/api/pagamentos?ano=2025&q=JADE")
+        self.assertIsNone(h.get("X-Acervo"))
+        self.assertEqual(json.loads(dados)["pago"], 120)
+        dados, h = self.get("/api/gastos?ano=2025&subfuncao=12.306&fornecedor=22222222000122")
+        self.assertIsNone(h.get("X-Acervo"))
+        self.assertEqual(json.loads(dados)["pago"], 500)
+
+    def test_fornecedor_concentracao_relatorio(self):
+        r = self.api("fornecedores?id=22.222.222%2F0001-22")["dados"]
+        self.assertEqual((r["pago"], r["participacao_pct"]), (120, 60))
+        self.assertEqual(r["compras_com_item_homologado"], 1)
+        r = self.api("concentracao?q=tce%20mensal&completo=1")["resultados"][0]
+        self.assertEqual((r["total_pago"], r["top_5_pct"]), (150, 100))
+        self.assertEqual(self.api("relatorios?id=2025-01")["dados"]["pago"], 200)
+        self.assertEqual(self.api("orcamento?id=2025-6B")["dados"]["percentual_pago"], 50)
+
+    def test_preco_por_unidade(self):
+        r = self.api("precos?q=arroz&completo=1")
+        self.assertEqual(r["total"], 2)
+        self.assertEqual({v["unidade"]: v["mediana"] for v in r["resultados"]}, {"kg":5, "pacote":11})
+
+    def test_catalogo_e_paginas(self):
+        self.get("/analises")
+        for tipo in analises.CATALOGO:
+            self.get("/analises/"+tipo)
+            d = self.api(tipo+"?limite=1")
+            self.assertLessEqual(len(d["resultados"]), 1)
+            if d["total"]:
+                self.get("/analises/"+tipo+"?id="+d["resultados"][0]["id"])
+        for url, status in (("contratos?id=falso", 404), ("xyz", 404), ("orcamento?ano=x", 400)):
+            with self.assertRaises(urllib.error.HTTPError) as erro:
+                self.api(url)
+            self.assertEqual(erro.exception.code, status)
+
+    def test_sem_imputar_contrato(self):
+        d = self.api("contratos?id=C2")["dados"]
+        self.assertIsNone(d["pago_confirmado"])
+        self.assertEqual(d["pagamentos_candidatos"], [])
+        self.assertEqual(d["compra"], "LE")
+
+    def test_regiao_sem_imputar_zero(self):
+        metricas = {"saude_hab": {"nome": "Saúde", "unidade": "R$"}}
+        cidades = [dict(nome=n, indicadores={"saude_hab": v}) for n, v in
+                   (("Taquarituba", 4), ("Fartura", None), ("Itaí", 6), ("Taguaí", 5))]
+        dados = {"2025": dict(metricas=metricas, municipios=cidades)}
+        resultado = []
+        analises.indicadores({}, {}, dados, lambda *args, **d: resultado.extend(d["serie"]))
+        r, = resultado
+        self.assertEqual((r["media"], r["posicao_taquarituba"], r["municipios"]), (5, 3, 3))
+        self.assertIsNone(r["Fartura"])
+
+    def test_pacote(self):
+        dados, h = self.get("/dados/analises.zip")
+        self.assertEqual(h.get_content_type(), "application/zip")
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            self.assertIsNone(z.testzip())
+            for nome in z.namelist():
+                self.assertNotIn(CPF.encode(), z.read(nome))
+                if nome.endswith(".jsonl"):
+                    meta = json.loads(z.read("catalogo.json"))
+                    tipo = nome.split("/")[-1][:-6]
+                    esperado = meta["paginas"][tipo] if "/" in nome else meta["consultas"][tipo]["registros"]
+                    self.assertEqual(len(z.read(nome).splitlines()), esperado)
+            self.assertEqual(json.loads(z.read("catalogo.json")), self.api(""))
+            self.assertIn("paginas/ficha.jsonl", z.namelist())
+            self.assertEqual(int(z.read("eventos.csv").splitlines()[-1].split(b";")[0]), self.api("")["ultimo_evento"])
+        self.assertEqual(prontos.campo_csv("=1+1"), "'=1+1")
+        self.get("/dados/analises.sqlite")
+
+    def test_preserva_publicacao_em_falha(self):
+        antes = self.api("")
+        with patch.object(prontos, "pacote", side_effect=ValueError("falha simulada")):
+            with self.assertRaisesRegex(ValueError, "simulada"):
+                publico.gerar(hoje=HOJE, com_analises=True)
+        self.assertEqual(self.api(""), antes)

@@ -61,7 +61,7 @@ def serie_anual(con):
     return completos, incompletos
 
 
-def painel(con, ano=None):
+def painel(con, ano=None, *, serie=None):
     if ano is not None and not re.fullmatch(r"[1-9][0-9]{3}", ano):
         raise ValueError("Informe o ano com quatro algarismos")
     anos = [r[0] for r in con.execute("""
@@ -139,7 +139,7 @@ def painel(con, ano=None):
             atual = sum(valores[m][k] for m in pares)
             comparacao[k] = {"anterior": antes / 100, "atual": atual / 100,
                              "variacao_pct": round(100 * (atual - antes) / antes, 2) if antes > 0 else None}
-    completos, incompletos = serie_anual(con)
+    completos, incompletos = serie if serie is not None else serie_anual(con)
     return {"serie_anual": completos, "serie_anual_anos_incompletos": incompletos,
             "repasses_correntes": repasses(con, ano), "comparacao_nominal": comparacao, "ano": ano, "anos": anos, "municipio_ibge": "3553807", "moeda": "BRL",
             "ibge": cidade, "populacao": populacao, "ipca": ipca_row[0] if ipca_row else None, "pib_real": pib_real,

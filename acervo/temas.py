@@ -51,14 +51,14 @@ def esgotamento(con):
             "nota": "46292 é o total. 46290 inclui 72110 e 72111. Ligação à rede não comprova tratamento."}
 
 
-def temas(con, ano=None):
+def temas(con, ano=None, *, painel_pronto=None):
     if ano is not None and not re.fullmatch("[1-9][0-9]{3}", ano):
         raise ValueError("Informe um ano com quatro algarismos")
     anos = series(con, "tesouro_dca")
     ano = ano or max(anos, default=None)
     atual = anos.get(ano, {})
     anterior = anos.get(str(int(ano) - 1), {}) if ano else {}
-    cidade = painel(con, ano) if atual else None
+    cidade = (painel_pronto or painel(con, ano)) if atual else None
     pop = cidade["populacao"] if cidade else None
 
     ipca_series = series(con, "ibge_ipca")

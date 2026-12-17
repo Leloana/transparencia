@@ -8,6 +8,7 @@ import datetime as dt
 import html
 import io
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -25,7 +26,7 @@ from . import graficos
 from .saude import saude, RUINS
 from .compras import compras
 from .coletar import numero_normalizado
-from . import consultas, publico, resumos
+from . import consultas, publico, resumos, prontos
 from .fontes import FONTES, VIZINHOS, sem_acento
 from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
@@ -429,7 +430,7 @@ button{font-size:1em;padding:4px 14px;border:1px solid #111;background:#111;colo
 dl{display:grid;grid-template-columns:220px 1fr;gap:6px 16px;margin:12px 0}
 dt{color:#444;font-family:Arial,Helvetica,sans-serif;font-size:.85em;padding-top:3px}
 dd{margin:0;word-break:break-word}
-.rolagem{overflow-x:auto}
+.rolagem{overflow-x:auto}.valores th{width:30%;text-align:left}.valores td{overflow-wrap:anywhere}
 table{border-collapse:collapse;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:.85em;margin:12px 0}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e5e5;vertical-align:top}
 th{border-bottom:2px solid #111}
@@ -470,7 +471,7 @@ def so_comparacao():
     return next(ids for chave, _, ids in GRUPOS if chave == "vizinhos")
 
 
-MENU = [("/", "Início")] + [(u, nome) for u, _, nome, _ in GUIA]
+MENU = [("/", "Início"), ("/analises", "Análises")] + [(u, nome) for u, _, nome, _ in GUIA]
 
 
 def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
@@ -480,7 +481,7 @@ def pagina(titulo, corpo, cabeca="", secao=None, trilha=()):
     atual = ' aria-current="page"'
     links = MENU
     if secao == "/":
-        links = [("/", "Início"), ("/busca", "Busca avançada"), ("/dados", "Dados abertos"), ("/sobre", "Sobre")]
+        links = [("/", "Início"), ("/analises", "Análises"), ("/busca", "Busca avançada"), ("/dados", "Dados abertos"), ("/sobre", "Sobre")]
     menu = "".join(f'<a href="{u}"{atual if u == secao else ""}>{esc(nome)}</a>' for u, nome in links)
     migalhas = ""
     if trilha:
@@ -794,10 +795,13 @@ def html_temas(d):
                 f'style="width:45%;height:20px"></meter> <b>{texto}</b>')
 
     if contas:
-        partes.append(f'<p>Em {ano}, os órgãos municipais declararam '
-                      + referencia(contas["pago"], reais(contas["pago"]["medida"]))
-                      + ' em pagamentos. Saúde e educação incluem despesas de pessoal. '
-                      'Somar essas áreas com a folha contaria parte dos gastos duas vezes.</p>')
+        if "pago" in contas:
+            partes.append(f'<p>Em {ano}, os órgãos municipais declararam '
+                          + referencia(contas["pago"], reais(contas["pago"]["medida"]))
+                          + ' em pagamentos. Saúde e educação incluem despesas de pessoal. '
+                          'Somar essas áreas com a folha contaria parte dos gastos duas vezes.</p>')
+        else:
+            partes.append("<p>Declaração parcial, sem total de pagamentos disponível.</p>")
         if d["populacao"]:
             partes.append(f'<p class="sub">Médias calculadas com {d["populacao"]} habitantes. '
                           'A comparação com o ano anterior não desconta a inflação.</p>')
@@ -1285,7 +1289,111 @@ def html_execucao(con, eid, p):
     return pagina(f"Coleta #{eid}", corpo, secao="/atualizacoes", trilha=[("/", "Início"), ("/atualizacoes", "Atualizações")])
 
 
-GUIA_RESUMOS = ('<nav aria-label="Consultas"><a href="/fichas">Fichas de compras</a>'
+ROTULOS = {"id_registro": "Registro", "pago": "Pago por data", "mes": "Mês", "orgao": "Órgão",
+           "cnpj": "CNPJ", "preco_unitario": "Preço unitário", "dias_ate_fim": "Dias até o fim",
+           "diferenca": "Diferença", "percentual_pago": "Pago sobre a dotação (%)", "id": "Identificador",
+           "compra": "Compra", "ano": "Ano", "variacao_pct": "Variação (%)", "area": "Área",
+           "metodo": "Método", "participacao_pct": "Participação (%)", "precos": "Preços",
+           "posicao_taquarituba": "Posição de Taquarituba", "media": "Média", "periodo": "Período",
+           "serie": "Série", "historico": "Histórico", "verificacoes": "Verificações",
+           "preco": "Preço", "descricao": "Descrição", "ajuste_data_competencia": "Competência menos data",
+           "titulo": "Título", "matriculas_infantil": "Matrículas na educação infantil",
+           "educacao_infantil_por_matricula": "Educação infantil por matrícula",
+           "atencao_basica_por_consulta": "Atenção básica por consulta",
+           "populacao": "População", "maiores_variacoes_com_cnpj_nos_dois_meses": "Maiores variações entre CNPJs presentes nos dois meses"}
+MONETARIOS = set("""pago pago_confirmado pago_competencia receita_competencia diferenca_fluxos ajuste_data_competencia
+                 mesmo_mes_anterior anterior diferenca valor valor_inicial valor_global valor_acrescido
+                 global_publicado total_homologado total_pago maximo minimo mediana dotacao_inicial dotacao_atualizada
+                 receita_prevista receita_realizada por_habitante educacao_infantil_por_matricula
+                 atencao_basica_por_consulta""".split())
+
+
+def rotulo(k):
+    return esc(ROTULOS.get(k, k.replace("_", " ").capitalize().replace(" pct", " (%)")))
+
+
+def valor_analise(k, v):
+    if v is None:
+        return "—"
+    if isinstance(v, bool):
+        return "Sim" if v else "Não"
+    if isinstance(v, dict):
+        return campos_analise(v)
+    if isinstance(v, list):
+        return esc(", ".join(map(str, v)))
+    if k in ("registro", "id_registro", "registro_id") and isinstance(v, int):
+        return f'<a href="/registro/{v}">{v}</a>'
+    if k in ("data", "fim", "de", "ate", "data_assinatura", "vigencia_inicio", "vigencia_fim", "fim_informado"):
+        return esc(data_br(v))
+    if k == "execucao" and isinstance(v, int):
+        return f'<a href="/atualizacoes/{v}">{v}</a>'
+    if k in ("link", "fontes") and url_segura(v):
+        return f'<a href="{esc(v)}">Consultar fonte</a>'
+    if k in ("compra", "outra_compra", "licitacao_id", "contrato", "cnpj", "preco", "relatorio"):
+        rota = {"cnpj": "/analises/fornecedores", "contrato": "/analises/contratos",
+                "preco": "/analises/precos", "relatorio": "/analises/relatorios"}.get(k, "/ficha")
+        return f'<a href="{rota}{esc(qs({}, id=v))}">{esc(v)}</a>'
+    if isinstance(v, (float, int)) and k in MONETARIOS:
+        return reais(v)
+    if isinstance(v, float):
+        return esc(str(v).replace(".", ","))
+    return esc(v)
+
+
+def campos_analise(d):
+    campos, tabelas = [], []
+    for k, v in d.items():
+        if isinstance(v, list) and (not v or isinstance(v[0], dict)):
+            if not v:
+                tabelas.append(f'<p class="meta">{rotulo(k)} · sem registros vinculados</p>')
+                continue
+            colunas = list(dict.fromkeys(c for r in v for c in r))
+            cab = "".join(f"<th>{rotulo(c)}</th>" for c in colunas)
+            linhas = "".join("<tr>"+"".join(f"<td>{valor_analise(c, r.get(c))}</td>" for c in colunas)+"</tr>" for r in v)
+            tabelas.append(f'<details{" open" if len(v) <= 20 else ""}><summary>{rotulo(k)} ({len(v)})</summary>'
+                           f'<div class="rolagem"><table><thead><tr>{cab}</tr></thead><tbody>{linhas}</tbody></table></div></details>')
+        else:
+            campos.append(f'<tr><th scope="row">{rotulo(k)}</th><td>{valor_analise(k, v)}</td></tr>')
+    return ('<table class="valores">'+ "".join(campos) + "</table>" if campos else "") + "".join(tabelas)
+
+
+def html_analises(tipo, d, p):
+    titulo = d.get("titulo", "Análises de Taquarituba")
+    partes = []
+    if not tipo:
+        partes.append('<h1>Análises de Taquarituba</h1><div id="como-navegar">')
+        for k, a in d["consultas"].items():
+            partes.append(f'<a href="/analises/{k}">{esc(a["titulo"])}<small>{a["registros"]} registros</small></a>')
+        partes.append('</div><p><a href="/dados/analises.zip">Baixar tabelas e séries (CSV e JSONL)</a> · '
+                      '<a href="/dados/analises.sqlite">Banco de análises (SQLite)</a></p>')
+    else:
+        partes.append('<p class="trilha"><a href="/analises">Análises</a> › '
+                      f'<a href="/analises/{tipo}">{esc(titulo)}</a></p>')
+        if "dados" in d:
+            r = d["dados"]
+            partes.append(f'<h1>{esc(r["titulo"])}</h1><p>{esc(r["resumo"])}</p><p class="meta">{esc(d["metodo"])}</p>')
+            partes.append(campos_analise({k: v for k, v in r.items() if k not in ("titulo", "resumo", "id")}))
+        else:
+            partes.append(f'<h1>{esc(titulo)}</h1><p>{esc(d["metodo"])}</p><form class="filtros">'
+                          f'<label>Buscar <input name="q" value="{esc(p.get("q"))}"></label> ')
+            if tipo in ("relatorios", "contratos", "concentracao", "orcamento", "indicadores", "mudancas"):
+                partes.append(f'<label>Ano <input size="4" name="ano" value="{esc(p.get("ano"))}"></label> ')
+            partes.append(f'<button>Buscar</button></form><p>{d["total"]} resultados · página {d["pagina"]}</p><ol class="lista">')
+            for r in d["resultados"]:
+                partes.append(f'<li><a href="{esc(qs({}, id=r["id"]))}">{esc(r["titulo"])}</a>'
+                              f'<div class="meta">{esc(r["resumo"])}</div></li>')
+            partes.append("</ol>")
+            for n, t in ((d["pagina"]-1, "Anterior"), (d["pagina"]+1, "Próxima")):
+                if n > 0 and (n-1)*d["limite"] < d["total"]:
+                    partes.append(f'<a href="{esc(qs(p, pagina=n))}">{t}</a> ')
+    api = "/api/pronto" + ("/"+tipo if tipo else "")
+    partes.append(f'<p class="meta">Publicado em {esc(data_br(d["gerado_em"]))} · '
+                  f'<a href="/atualizacoes/{d["execucao_id"]}">Coleta {d["execucao_id"]}</a> · '
+                  f'<a href="{api}{esc(qs(p))}">JSON</a></p>')
+    return pagina(titulo, "".join(partes), secao="/analises")
+
+
+GUIA_RESUMOS = ('<nav aria-label="Consultas"><a href="/analises">Análises</a><a href="/fichas">Fichas de compras</a>'
                 '<a href="/pagamentos">Pagamentos mensais</a><a href="/cobertura">Cobertura dos dados</a></nav>')
 
 
@@ -1564,6 +1672,7 @@ Código-fonte (coletores, limpeza e cálculos dos painéis): {REPO}
 Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 
 ## Receitas rápidas (uma ou duas chamadas)
+- Comece por /api/pronto. GET /api/pronto/{{tipo}}?completo=1 retorna dados calculados, com método e publicação. Use id= para abrir a ficha. Para volume, /dados/analises.zip (CSV e JSONL) ou /dados/analises.sqlite. Pagamentos candidatos de contratos não são confirmados e não devem ser somados.
 - Compras: /api/fichas?ano=2025 e /api/ficha?id=<licitacao_id>. Conferir certeza dos vínculos e anos_detalhados.
 - Pagamentos mensais: /api/pagamentos?ano=2026 (q=fornecedor ou documento, orgao=nome exato). Não somar com o TCE anual.
 - Períodos observados: /api/cobertura?ibge=3553807 (fonte, origem, indicador). Lacunas não significam zero.
@@ -1641,6 +1750,8 @@ def api_indice(base):
                 "/api/execucoes/{id}": "uma coleta e seus eventos (parâmetros: tipo, limite, pagina)",
                 "/api/auditoria/verificar": "recalcula a cadeia de hashes e confere o estado atual contra os eventos",
                 "/api/auditoria/selo": "último selo da cadeia, para guardar fora do servidor",
+                "/api/pronto": "catálogo de análises, datas, métodos, ZIP e SQLite",
+                "/api/pronto/{tipo}": "q, ano quando aplicável, pagina, limite (até 50), completo=1 ou id para a ficha",
                 "/api/fichas": "compras por ano, q, status (acima, dentro, sem_dado), pagina, limite",
                 "/api/ficha": "id=licitacao_id traz vínculos, itens, contratos, aditivos, atas, empenhos e pagamentos",
                 "/api/pagamentos": "pagamentos mensais por ano, orgao, q (fornecedor ou documento), pagina, limite",
@@ -1768,7 +1879,8 @@ def html_dados(con, p, resultado=None, erro=None):
 
 VAGAS = threading.BoundedSemaphore(PEDIDOS_SIMULTANEOS)
 VAGAS_DOWNLOAD = threading.BoundedSemaphore(2)
-DOWNLOADS_PUBLICOS = {"/dados/" + publico.NOME_ARQUIVO, "/dados/" + publico.NOME_ARQUIVO + ".gz"}
+DOWNLOADS_PUBLICOS = {"/dados/" + publico.NOME_ARQUIVO, "/dados/" + publico.NOME_ARQUIVO + ".gz",
+                       "/dados/" + prontos.BANCO, "/dados/" + prontos.PACOTE}
 ROTAS_RESUMOS = {"/fichas", "/ficha", "/pagamentos", "/cobertura"}
 ROTAS_PUBLICO = ROTAS_RESUMOS | {"/api" + r for r in ROTAS_RESUMOS} | {"/dados", "/api/dados", "/api/gastos", "/api/sql", "/api/conciliacoes", "/api/alertas"}
 _AUDITORIA = {"chave": None, "quando": 0.0, "resultado": None}
@@ -1866,6 +1978,8 @@ class Manipulador(BaseHTTPRequestHandler):
                     else self.enviar(503, pagina("Ocupado", f"<h1>Servidor ocupado</h1><p>{msg}.</p>")))
         con = None
         try:
+            if self.servir_pronto(caminho, p):
+                return
             con = banco.conectar(somente_leitura=True)
             if caminho != "/api/auditoria/verificar":
                 limite = time.monotonic() + CONSULTA_MAX_S
@@ -1895,24 +2009,66 @@ class Manipulador(BaseHTTPRequestHandler):
             return self.json({"erro": "o banco público ainda não foi gerado neste servidor"}, 503)
         if not VAGAS_DOWNLOAD.acquire(blocking=False):
             return self.json({"erro": "muitos downloads ao mesmo tempo; tente de novo em instantes"}, 503)
+        arquivo = None
         try:
-            tamanho = arq.stat().st_size
+            arquivo = arq.open("rb")
+            tamanho = os.fstat(arquivo.fileno()).st_size
             self.send_response(200)
-            self.send_header("Content-Type", "application/gzip" if arq.suffix == ".gz" else "application/vnd.sqlite3")
+            self.send_header("Content-Type", {".gz": "application/gzip", ".zip": "application/zip"}.get(arq.suffix, "application/vnd.sqlite3"))
             self.send_header("Content-Length", str(tamanho))
             self.send_header("Content-Disposition", f'attachment; filename="{arq.name}"')
-            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             if self.command != "HEAD":
-                with open(arq, "rb") as f:
-                    while bloco := f.read(1 << 20):
-                        self.wfile.write(bloco)
+                while bloco := arquivo.read(1 << 20):
+                    self.wfile.write(bloco)
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
+            if arquivo is not None:
+                arquivo.close()
             VAGAS_DOWNLOAD.release()
+
+    def servir_pronto(self, caminho, p):
+        api = caminho.startswith("/api/")
+        rota = caminho.removeprefix("/api/") if api else caminho[1:]
+        prefixo = "pronto" if api else "analises"
+        indice = rota == prefixo or rota.startswith(prefixo + "/")
+        if not api and rota == "gastos":
+            return False
+        if not indice and rota not in prontos.ROTAS:
+            return False
+        con = prontos.abrir(publico.pasta())
+        if con is None:
+            if indice:
+                raise consultas.SemBancoPublico("Análises em preparação. Tente novamente em alguns minutos.")
+            return False
+        try:
+            if indice:
+                tipo = rota.partition("/")[2]
+                d = prontos.consultar(con, tipo, p, inteiro(p.get("pagina"), 1, 1, 1000000),
+                                      inteiro(p.get("limite"), 30, 1, 50))
+                if d is None:
+                    if api:
+                        self.json({"erro": "Análise não encontrada"}, 404)
+                    else:
+                        self.enviar(404, pagina("Não encontrada", '<h1>Análise não encontrada</h1><a href="/analises">Análises</a>'))
+                elif api:
+                    self.json(d)
+                else:
+                    self.enviar(200, html_analises(tipo, d, p))
+                return True
+            r = prontos.pagina_pronta(con, rota, p)
+            if not r:
+                return False
+            self.enviar(200, r["dados"] if api else r["html"],
+                        "application/json; charset=utf-8" if api else "text/html; charset=utf-8",
+                        extra={"X-Acervo": "precalculado"}, mascarado=True)
+            return True
+        finally:
+            con.close()
 
     def rotear_publico(self, c, p):
         if c == "/api/sql":

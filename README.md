@@ -6,6 +6,36 @@ Só usa a biblioteca padrão do Python 3, sem `pip install`.
 
 O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos de pesquisa, fontes e pendências por cidade. Atualize a cobertura após a coleta com `python -m acervo.inventario`.
 
+## Análises pré-calculadas
+
+[Índice para leitura](https://transparencia.myall.net.br/analises) · [Catálogo JSON](https://transparencia.myall.net.br/api/pronto) · [CSV e JSONL](https://transparencia.myall.net.br/dados/analises.zip) · [SQLite de análises](https://transparencia.myall.net.br/dados/analises.sqlite)
+
+O comando `python -B -m acervo.publico` gera o banco principal e os produtos de análise a partir da mesma transação de leitura. No servidor, `publicar.sh` usa uma trava de escrita. Roda no deploy, diariamente e após as coletas agendadas com mudanças. A opção `--se-mudou` evita repetir a geração no mesmo dia se não há eventos novos. Não há chamadas a modelos de IA.
+
+O servidor lê HTML e JSON já calculados dos painéis de cidade, compras, temas, serviços e região, das fichas de compra e dos pagamentos por ano. Também prepara JSON de gastos por ano, função e subfunção. O cabeçalho `X-Acervo: precalculado` identifica essas respostas. Os demais filtros seguem disponíveis sob demanda. A saúde da coleta continua ao vivo. A data e a execução da publicação constam no catálogo e nos dados.
+
+Use `/analises/<tipo>` ou `/api/pronto/<tipo>`. A lista aceita `q`, `pagina`, `limite` (até 50) e `completo=1`. Para uma ficha, use `?id=` com o identificador retornado. O filtro `ano` vale para registros de ano único. Séries de vários anos vêm completas.
+
+| Tipo | Conteúdo e limites |
+|---|---|
+| fornecedores | CNPJ, histórico mensal, órgãos, áreas, termos, contratos e itens homologados. O denominador da participação inclui todos os pagamentos da série mensal. |
+| contratos | Um registro por controle do PNCP. Pagamentos com a mesma compra e CNPJ são candidatos apenas se existe um único contrato para o par. Sem confirmação, o valor pago pelo contrato fica nulo. |
+| precos | Histórico unitário por descrição e unidade. Exclui preços ausentes, não positivos e descrições possivelmente truncadas. Datas de publicação da compra, valores nominais. |
+| concentracao | Participação dos 5, 10 e 20 maiores entre os CNPJs identificados, incluindo órgãos públicos. Não somar recortes. |
+| orcamento | Dotação inicial e atualizada, previsão, arrecadação, empenho, liquidação e pagamento do RREO. Período indicado em bimestres. |
+| mudancas | Eventos diários, janelas de 1, 7 e 30 dias, amostra de alterações e remoções. O ZIP inclui o índice completo eventos.csv, com evento_id crescente para sincronização incremental. |
+| verificacoes | Sinais dos painéis, conciliações, vencimentos em 30/60/90 dias, repetição de objetos, variações e preços. Cada regra é triagem para conferência documental. |
+| indicadores | População, servidores, consultas, matrículas e gastos por habitante ou serviço. Ausência de denominador preserva o valor nulo. |
+| regiao | Séries por indicador, cobertura, média e posição por valor entre cidades disponíveis. Exclui as séries estruturais que repetiriam o dado mais recente. |
+| relatorios | Resumo mensal e maiores variações entre credores presentes nos dois períodos. O TCE pode lançar estornos em competência posterior à data do evento. Os dois totais ficam separados. |
+
+O ZIP contém tabelas CSV (UTF-8, separador ponto e vírgula, listas em JSON), JSONL e o catálogo. No SQLite analítico, consulte `catalogo`, `analise` e `pagina`. Exemplo de consulta local:
+
+```sql
+SELECT id, titulo, json_extract(dados, '$.pago') AS pago
+FROM analise WHERE tipo='fornecedores' ORDER BY pago DESC LIMIT 20;
+```
+
 ## Consultas prontas
 
 O SQLite público (esquema 2) é regenerado no deploy e diariamente. Todas as consultas abaixo aceitam o prefixo `/api` para JSON. Listas aceitam `pagina` e `limite` (até 200).
