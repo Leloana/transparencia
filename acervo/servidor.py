@@ -1923,7 +1923,22 @@ def selo_atual(con, base):
                          "Se a execução sumiu ou mudou, o histórico foi reescrito."}
 
 
+PREFIXO = "/transparencia"
+SITE_DIR = Path(os.environ.get("PSOL_SITE_DIR", Path(__file__).resolve().parents[2] / "site-psol-taquarituba" / "public"))
+SITE_ARQUIVOS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/assets/psol.png": ("assets/psol.png", "image/png"),
+    "/favicon.ico": ("assets/psol.png", "image/png"),
+    "/assets/vista.jpg": ("assets/vista.jpg", "image/jpeg"),
+    "/assets/BarlowCondensed-Black.ttf": ("assets/BarlowCondensed-Black.ttf", "font/ttf"),
+    "/assets/Barlow-OFL.txt": ("assets/Barlow-OFL.txt", "text/plain; charset=utf-8"),
+}
+DOMINIO = "psoltaquarituba.com.br"
+LINK_LOCAL = re.compile(r"""(\s(?:href|src|action)=["'])/(?!/|transparencia(?:/|["'?#]))""")
+
+
 class Manipulador(BaseHTTPRequestHandler):
+    prefixo = ""
     server_version = "AcervoTransparencia/1.0"
     timeout = 60            # conexão parada (leitura lenta do pedido) não segura uma thread para sempre
 
@@ -1935,9 +1950,14 @@ class Manipulador(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto", "http").split(",")[0].strip()
         if proto not in ("http", "https"):
             proto = "http"
-        return f"{proto}://{self.headers.get('Host', 'localhost')}"
+        return f"{proto}://{self.headers.get('Host', 'localhost')}{self.prefixo}"
 
     def enviar(self, status, corpo, tipo="text/html; charset=utf-8", extra=None, mascarado=False):
+        # Inclui o HTML pré-calculado, compartilhado pelos dois domínios.
+        if self.prefixo and tipo.startswith("text/html"):
+            corpo = LINK_LOCAL.sub(r"\g<1>/transparencia/", corpo)
+            if getattr(self, "institucional", False):
+                corpo = corpo.replace('</nav></header>', '<a href="/">PSOL Taquarituba ↗</a></nav></header>', 1)
         if isinstance(corpo, str) and not mascarado:
             corpo = mascarar_texto(corpo)      # última barreira: nenhum CPF completo sai do site
         dados = corpo.encode("utf-8") if isinstance(corpo, str) else corpo
@@ -1948,7 +1968,7 @@ class Manipulador(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         if tipo.startswith("text/html"):
-            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("Content-Security-Policy", CSP + "; font-src 'self'")
         if "Cache-Control" not in (extra or {}):
             self.send_header("Cache-Control", "no-cache")
         for k, v in (extra or {}).items():
@@ -1968,6 +1988,27 @@ class Manipulador(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         caminho = url.path.rstrip("/") or "/"
+        host = self.headers.get("Host", "").partition(":")[0].lower().rstrip(".")
+        self.institucional = institucional = host in (DOMINIO, "www." + DOMINIO) or getattr(self.server, "previa_psol", False)
+        self.prefixo = ""
+        if institucional and caminho in SITE_ARQUIVOS:
+            arquivo, tipo = SITE_ARQUIVOS[caminho]
+            try:
+                conteudo = (SITE_DIR / arquivo).read_bytes()
+            except OSError:
+                return self.enviar(503, "Site temporariamente indisponível", "text/plain; charset=utf-8")
+            return self.enviar(200, conteudo, tipo)
+        if caminho == PREFIXO or caminho.startswith(PREFIXO + "/"):
+            self.prefixo = PREFIXO
+            caminho = caminho[len(PREFIXO):] or "/"
+        elif institucional:
+            # Catálogos já gerados podem conter URLs de API e downloads na raiz.
+            if caminho.startswith(("/api/", "/dados/")) or caminho == "/api":
+                destino = PREFIXO + url.path + ("?" + url.query if url.query else "")
+                return self.enviar(307, b"", extra={"Location": destino})
+            if caminho == "/robots.txt":
+                return self.enviar(200, robots_txt(self.base() + PREFIXO), "text/plain; charset=utf-8")
+            return self.enviar(404, '<a href="/">Voltar ao PSOL Taquarituba</a>')
         p = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
         api = caminho.startswith("/api")
         if caminho in DOWNLOADS_PUBLICOS:
@@ -2179,7 +2220,12 @@ class Manipulador(BaseHTTPRequestHandler):
             return self.html_ou_404(html_execucao(con, int(x[1]), p))
         # ---------- API
         if c == "/api":
-            return self.json(api_indice(self.base()))
+            indice = api_indice(self.base())
+            if self.prefixo:
+                indice["paginas"] = {PREFIXO + u: dict(v, api=PREFIXO + v["api"])
+                                     for u, v in indice["paginas"].items()}
+                indice["endpoints"] = {PREFIXO + u: v for u, v in indice["endpoints"].items()}
+            return self.json(indice)
         if c == "/api/fontes":
             return self.json({"fontes": info_fontes(con)})
         if c == "/api/registros":
@@ -2252,9 +2298,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--porta", type=int, default=8430)
+    ap.add_argument("--previa-psol", action="store_true", help="Mostra a página institucional em localhost")
     a = ap.parse_args()
     banco.conectar().close()   # cria o banco se ainda não existir
     srv = ThreadingHTTPServer((a.host, a.porta), Manipulador)
+    srv.previa_psol = a.previa_psol and a.host == "127.0.0.1"
     srv.daemon_threads = True
     print(f"Acervo no ar em http://{a.host}:{a.porta}", flush=True)
     srv.serve_forever()
