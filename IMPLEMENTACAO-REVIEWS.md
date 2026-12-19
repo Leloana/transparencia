@@ -176,7 +176,7 @@ S3 e S4, e S5.
 4. Opcional, depois da cópia: `python3 -m acervo.manutencao --aplicar-busca` (só regrava o índice de busca).
 5. Recoleta dos itens: `~/transparencia/coletar.sh --fontes pncp_itens --desde 2023` (pode levar tempo; roda com a
    proteção normal).
-6. Guarde o resultado de `https://transparencia.myall.net.br/api/auditoria/selo` fora do servidor.
+6. Guarde o resultado de `https://psoltaquarituba.com.br/transparencia/api/auditoria/selo` fora do servidor.
 
 ## Volta atrás
 

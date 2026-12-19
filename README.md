@@ -8,7 +8,7 @@ O [checklist de dados municipais](TODO.md) separa registros do banco, arquivos d
 
 ## Análises pré-calculadas
 
-[Índice para leitura](https://transparencia.myall.net.br/analises) · [Catálogo JSON](https://transparencia.myall.net.br/api/pronto) · [CSV e JSONL](https://transparencia.myall.net.br/dados/analises.zip) · [SQLite de análises](https://transparencia.myall.net.br/dados/analises.sqlite)
+[Índice para leitura](https://psoltaquarituba.com.br/transparencia/analises) · [Catálogo JSON](https://psoltaquarituba.com.br/transparencia/api/pronto) · [CSV e JSONL](https://psoltaquarituba.com.br/transparencia/dados/analises.zip) · [SQLite de análises](https://psoltaquarituba.com.br/transparencia/dados/analises.sqlite)
 
 O comando `python -B -m acervo.publico` gera o banco principal e os produtos de análise a partir da mesma transação de leitura. No servidor, `publicar.sh` usa uma trava de escrita. Roda no deploy, diariamente e após as coletas agendadas com mudanças. A opção `--se-mudou` evita repetir a geração no mesmo dia se não há eventos novos. Não há chamadas a modelos de IA.
 
@@ -40,9 +40,9 @@ FROM analise WHERE tipo='fornecedores' ORDER BY pago DESC LIMIT 20;
 
 O SQLite público (esquema 2) é regenerado no deploy e diariamente. Todas as consultas abaixo aceitam o prefixo `/api` para JSON. Listas aceitam `pagina` e `limite` (até 200).
 
-- [Fichas de compras](https://transparencia.myall.net.br/fichas) · filtre por ano da compra, q ou status=acima. Abra `/api/ficha?id=<licitacao_id>` com o identificador de `/api/fichas`. O pagamento vem dos exercícios detalhados disponíveis, inclusive quando posteriores à compra. Confira os vínculos e os aditivos antes de interpretar diferenças. A tabela ficha separa alta e média certeza e usa a tolerância de 1% das conciliações.
-- [Pagamentos mensais](https://transparencia.myall.net.br/pagamentos) · ano, orgao (nome exato) e q (fornecedor ou documento). A tabela pagamento_mensal guarda centavos. O total do ano inclui todos os meses observados e a comparação usa a interseção com o ano anterior. A classificação por área vem separada do arquivo anual.
-- [Cobertura](https://transparencia.myall.net.br/cobertura) · ibge, fonte, origem, indicador, q ou ausentes=1. A tabela cobertura registra períodos e lacunas internas. Indicadores previstos no inventário sem registro ativo ficam sem valor e sem data. Em fontes eventuais, um mês vazio pode não ter publicações.
+- [Fichas de compras](https://psoltaquarituba.com.br/transparencia/fichas) · filtre por ano da compra, q ou status=acima. Abra `/api/ficha?id=<licitacao_id>` com o identificador de `/api/fichas`. O pagamento vem dos exercícios detalhados disponíveis, inclusive quando posteriores à compra. Confira os vínculos e os aditivos antes de interpretar diferenças. A tabela ficha separa alta e média certeza e usa a tolerância de 1% das conciliações.
+- [Pagamentos mensais](https://psoltaquarituba.com.br/transparencia/pagamentos) · ano, orgao (nome exato) e q (fornecedor ou documento). A tabela pagamento_mensal guarda centavos. O total do ano inclui todos os meses observados e a comparação usa a interseção com o ano anterior. A classificação por área vem separada do arquivo anual.
+- [Cobertura](https://psoltaquarituba.com.br/transparencia/cobertura) · ibge, fonte, origem, indicador, q ou ausentes=1. A tabela cobertura registra períodos e lacunas internas. Indicadores previstos no inventário sem registro ativo ficam sem valor e sem data. Em fontes eventuais, um mês vazio pode não ter publicações.
 
 ## Fontes
 
@@ -272,7 +272,7 @@ tipos nunca foram coletados e pede só os períodos deles.
 
 ## Site e API
 
-Público em https://transparencia.myall.net.br (Cloudflare Tunnel até a porta 8430 do servidor).
+Público em https://psoltaquarituba.com.br/transparencia (Cloudflare Tunnel até a porta 8430 do servidor).
 
 - Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`
 - API: `/api`, `/api/painel`, `/api/temas`, `/api/servicos`, `/api/compras`, `/api/regiao`, `/api/fontes`, `/api/registros`, `/api/registros/<id>`, `/api/resumo`, `/api/execucoes`, `/api/saude`, `/api/auditoria/verificar`, `/api/auditoria/selo`
@@ -357,7 +357,7 @@ Gerar à mão: `./publicar.sh` (ou `python3 -m acervo.publico`). Log em `dados/l
 
 ## Deploy
 
-O código vive em https://github.com/Leloana/transparencia, e o servidor tem um clone em `~/transparencia`.
+O código vive em https://github.com/PSOL-Taquarituba/transparencia, e o servidor tem um clone em `~/transparencia`.
 O deploy é automático: a cada 5 minutos o servidor roda `atualizar.sh`, que confere o GitHub e,
 se houver commit novo, faz `git pull --ff-only` e `instalar.sh`. Basta dar `git push` no PC.
 

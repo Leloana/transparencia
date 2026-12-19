@@ -31,8 +31,8 @@ from .fontes import FONTES, VIZINHOS, sem_acento
 from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
 TITULO = "Acervo de Transparência · Taquarituba/SP"
-REPO = "https://github.com/Leloana/transparencia"
-REPO_CURTO = "github.com/Leloana/transparencia"
+REPO = "https://github.com/PSOL-Taquarituba/transparencia"
+REPO_CURTO = "github.com/PSOL-Taquarituba/transparencia"
 DESCRICAO = ("Dados públicos de Taquarituba/SP (IBGE 3553807) copiados de fontes oficiais por script, com histórico "
              "auditável: orçamento, compras, pessoal, saúde, educação, saneamento e comparação com cidades vizinhas. "
              "Tem API JSON aberta e um guia para agentes de IA em /llms.txt.")
